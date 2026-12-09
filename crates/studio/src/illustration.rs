@@ -41,6 +41,22 @@ pub enum Part {
     Whole,
 }
 
+impl Part {
+    /// The part a build target is for, by its shield name: `corne_left` is
+    /// the left half, `corne_right` the right, anything else (a one-piece
+    /// keyboard, a dongle) the whole.
+    pub fn of_target(target: &str) -> Part {
+        let name = target.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        if name.ends_with("_left") {
+            Part::Left
+        } else if name.ends_with("_right") {
+            Part::Right
+        } else {
+            Part::Whole
+        }
+    }
+}
+
 /// What the drawing shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scene {
@@ -457,6 +473,15 @@ fn mix(a: Hsla, b: Hsla, f: f32) -> Hsla {
 mod tests {
     use super::{Art, Part};
     use zmk_core::layout::PhysicalLayout;
+
+    #[test]
+    fn the_part_follows_the_shield_name() {
+        assert_eq!(Part::of_target("corne_left nice_view_adapter nice_view"), Part::Left);
+        assert_eq!(Part::of_target("Corne_Right"), Part::Right);
+        assert_eq!(Part::of_target("planck_rev6"), Part::Whole);
+        assert_eq!(Part::of_target("corne_dongle"), Part::Whole);
+        assert_eq!(Part::of_target(""), Part::Whole);
+    }
 
     fn corne() -> PhysicalLayout {
         let json = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/corne-layout.json"));

@@ -110,13 +110,15 @@ impl Welcome {
     /// Open `keymap`, by way of the setup page when this computer cannot
     /// build its firmware yet.
     fn choose(&mut self, keymap: PathBuf, cx: &mut Context<Self>) {
-        let readiness = ConfigRepo::discover(&keymap).map(|repo| Toolchain::default().readiness(&repo));
+        let repo = ConfigRepo::discover(&keymap);
+        let part = repo.as_ref().and_then(|r| r.keymap_target()).map_or(Part::Whole, |t| Part::of_target(t.name()));
+        let readiness = repo.map(|repo| Toolchain::default().readiness(&repo));
         match readiness {
             Some(Readiness::Ready) | None => cx.emit(WelcomeEvent::Open { keymap, setup: false }),
             Some(r) => {
                 let explicit = shell::load_explicit(&self.launch).ok().flatten();
                 self.setup_half = layouts::picture_layout(&keymap, explicit.as_ref())
-                    .map(|l| Rc::new(Art::new(&l, Part::Left)));
+                    .map(|l| Rc::new(Art::new(&l, part)));
                 self.page = Page::Setup { keymap, update: r == Readiness::Outdated };
                 cx.notify();
             }

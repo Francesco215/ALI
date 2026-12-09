@@ -119,14 +119,9 @@ pub struct Studio {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Which part of the keyboard the connected half is, for the drawings.
+/// Which part of the keyboard the build target is, for the drawings.
 fn art_part(fw: &Firmware) -> crate::illustration::Part {
-    use crate::illustration::Part;
-    match fw.half_label().as_str() {
-        "the left half" => Part::Left,
-        "the right half" => Part::Right,
-        _ => Part::Whole,
-    }
+    crate::illustration::Part::of_target(fw.target_name())
 }
 
 impl Studio {
