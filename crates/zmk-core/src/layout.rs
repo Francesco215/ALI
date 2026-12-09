@@ -139,12 +139,12 @@ fn rotate_f64(origin: (f32, f32), deg: f32, p: (f32, f32)) -> (f64, f64) {
 /// One entry of a QMK `layout` array. Unknown fields (row, col, matrix...) are
 /// ignored.
 #[derive(Deserialize)]
-struct RawKey {
+pub(crate) struct RawKey {
     #[serde(default)]
     label: Option<Value>,
     x: f32,
     y: f32,
-    #[serde(default)]
+    #[serde(default, alias = "u")]
     w: Option<f32>,
     #[serde(default)]
     h: Option<f32>,
@@ -157,7 +157,7 @@ struct RawKey {
 }
 
 impl RawKey {
-    fn into_geometry(self) -> KeyGeometry {
+    pub(crate) fn into_geometry(self) -> KeyGeometry {
         let label = match self.label {
             Some(Value::String(s)) => Some(s),
             Some(Value::Null) | None => None,
@@ -348,6 +348,124 @@ impl PhysicalLayout {
     }
 }
 
+impl serde::Serialize for OrderedObject {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (k, v) in &self.0 {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
+
+/// Every layout of one `info.json`, in file order, plus its aliases (QMK's
+/// `layout_aliases`: alternative names for a layout).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutSet {
+    pub layouts: Vec<PhysicalLayout>,
+    pub aliases: Vec<(String, String)>,
+}
+
+#[derive(Deserialize)]
+struct RawSet {
+    layouts: OrderedObject,
+    #[serde(default)]
+    layout_aliases: std::collections::BTreeMap<String, String>,
+}
+
+impl LayoutSet {
+    /// An `info.json` (`{"layouts": {name: {"layout": [...]}}}`), with or
+    /// without `layout_aliases`. The layouts keep the file's order.
+    pub fn from_json(json: &str) -> Result<LayoutSet, LayoutError> {
+        let json = json.strip_prefix('\u{feff}').unwrap_or(json);
+        let raw: RawSet = serde_json::from_str(json)
+            .map_err(|e| LayoutError::new(format!("invalid layout file: {e}")))?;
+        let mut layouts = Vec::new();
+        for (name, entry) in raw.layouts.0 {
+            let keys = parse_keys(layout_array(entry, &name)?, &name)?;
+            layouts.push(PhysicalLayout { name, keys });
+        }
+        let aliases = raw.layout_aliases.into_iter().collect();
+        Ok(LayoutSet { layouts, aliases })
+    }
+
+    /// The layout called `name` (or its alias).
+    pub fn named(&self, name: &str) -> Option<&PhysicalLayout> {
+        let name = self.aliases.iter().find(|(from, _)| from == name).map_or(name, |(_, to)| to.as_str());
+        self.layouts.iter().find(|l| l.name == name)
+    }
+
+    /// The first layout with exactly `key_count` keys.
+    pub fn with_key_count(&self, key_count: usize) -> Option<&PhysicalLayout> {
+        self.layouts.iter().find(|l| l.keys.len() == key_count)
+    }
+}
+
+/// Cut a QMK keyboard-metadata API answer (`{"keyboards": {name: {...}}}`)
+/// down to what [`LayoutSet::from_json`] reads, keeping the layouts in order
+/// (they are what decides the default one).
+pub fn trim_qmk_api(json: &str) -> Result<String, LayoutError> {
+    #[derive(Deserialize)]
+    struct Entry {
+        layouts: OrderedObject,
+        #[serde(default)]
+        layout_aliases: std::collections::BTreeMap<String, String>,
+    }
+    #[derive(Deserialize)]
+    struct Answer {
+        keyboards: OrderedObjectOf<Entry>,
+    }
+    #[derive(serde::Serialize)]
+    struct Trimmed<'a> {
+        layouts: &'a OrderedObject,
+        layout_aliases: &'a std::collections::BTreeMap<String, String>,
+    }
+    let answer: Answer =
+        serde_json::from_str(json).map_err(|e| LayoutError::new(format!("unexpected QMK answer: {e}")))?;
+    let (_, entry) = answer
+        .keyboards
+        .0
+        .into_iter()
+        .next()
+        .ok_or_else(|| LayoutError::new("QMK answer holds no keyboard"))?;
+    serde_json::to_string(&Trimmed { layouts: &entry.layouts, layout_aliases: &entry.layout_aliases })
+        .map_err(|e| LayoutError::new(e.to_string()))
+}
+
+/// Like [`OrderedObject`], with typed values.
+struct OrderedObjectOf<T>(Vec<(String, T)>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for OrderedObjectOf<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for V<T> {
+            type Value = OrderedObjectOf<T>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry::<String, T>()? {
+                    entries.push(entry);
+                }
+                Ok(OrderedObjectOf(entries))
+            }
+        }
+        deserializer.deserialize_map(V(std::marker::PhantomData))
+    }
+}
+
+impl PhysicalLayout {
+    /// A plain grid of `count` one-unit keys, `columns` to a row: what a
+    /// keyboard is drawn as when nothing better is known about its shape.
+    pub fn grid(count: usize, columns: usize) -> PhysicalLayout {
+        let columns = columns.max(1);
+        let keys = (0..count).map(|i| KeyGeometry::new((i % columns) as f32, (i / columns) as f32, 1.0, 1.0)).collect();
+        PhysicalLayout { name: "Generic grid".to_string(), keys }
+    }
+}
+
 fn single(layout: Value, layout_name: Option<&str>) -> Result<PhysicalLayout, LayoutError> {
     if let Some(want) = layout_name {
         return Err(LayoutError::new(format!(
@@ -382,6 +500,41 @@ mod tests {
 
     fn corne() -> PhysicalLayout {
         PhysicalLayout::from_json(CORNE, None).expect("corne layout loads")
+    }
+
+    #[test]
+    fn grid_has_the_asked_number_of_keys() {
+        let g = PhysicalLayout::grid(58, 12);
+        assert_eq!(g.keys.len(), 58);
+        assert_eq!(g.bounds(), (0.0, 0.0, 12.0, 5.0));
+        assert_eq!(PhysicalLayout::grid(3, 0).keys.len(), 3);
+    }
+
+    #[test]
+    fn layout_sets_keep_file_order_and_resolve_aliases() {
+        let json = r#"{"layouts": {
+            "LAYOUT_z": {"layout": [{"x":0,"y":0}]},
+            "LAYOUT_a": {"layout": [{"x":0,"y":0},{"x":1,"y":0}]}
+        }, "layout_aliases": {"LAYOUT": "LAYOUT_a"}}"#;
+        let set = LayoutSet::from_json(json).unwrap();
+        assert_eq!(set.layouts[0].name, "LAYOUT_z");
+        assert_eq!(set.named("LAYOUT").unwrap().name, "LAYOUT_a");
+        assert_eq!(set.with_key_count(2).unwrap().name, "LAYOUT_a");
+        assert!(set.with_key_count(3).is_none());
+    }
+
+    #[test]
+    fn qmk_answers_are_trimmed_without_reordering_layouts() {
+        let answer = r#"{"keyboards": {"x/y": {"keyboard_name": "X", "layouts": {
+            "LAYOUT_z": {"layout": [{"matrix":[0,0],"x":0,"y":0}]},
+            "LAYOUT_a": {"layout": [{"matrix":[0,0],"x":0,"y":0,"w":2}]}
+        }}}, "last_updated": "now"}"#;
+        let trimmed = trim_qmk_api(answer).unwrap();
+        let set = LayoutSet::from_json(&trimmed).unwrap();
+        assert_eq!(set.layouts.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["LAYOUT_z", "LAYOUT_a"]);
+        assert_eq!(set.layouts[1].keys[0].w, 2.0);
+        assert!(trim_qmk_api("{}").is_err());
+        assert!(trim_qmk_api(r#"{"keyboards": {}}"#).is_err());
     }
 
     fn close(a: (f32, f32), b: (f32, f32), eps: f32) -> bool {
