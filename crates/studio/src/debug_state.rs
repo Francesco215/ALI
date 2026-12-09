@@ -24,6 +24,7 @@ pub struct UiSnapshot {
     pub status: String,
     pub history_open: bool,
     pub firmware: Value,
+    pub assistant: Value,
 }
 
 pub struct DebugStateWriter {
@@ -80,6 +81,7 @@ impl DebugStateWriter {
             "status": snapshot.status,
             "history_open": snapshot.history_open,
             "firmware": snapshot.firmware,
+            "assistant": snapshot.assistant,
             "keys": keys,
         });
         self.write_value(window_bounds, state);

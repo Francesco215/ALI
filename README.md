@@ -6,6 +6,9 @@ A native desktop editor for [ZMK](https://zmk.dev) keymaps, written in Rust with
 - Edits your `.keymap` file in place: saving changes only the lines you touched.
   Comments, `#include`s and hand-aligned columns stay byte-for-byte identical.
 - Finds your zmk-config repositories and builds and flashes firmware locally.
+- Has Claude Code or Codex built in (Ctrl+Shift+A): ask for keymap changes in your own words,
+  or have them fix the app itself and open a pull request. Uses the one you have installed
+  and signed in to.
 - Draws any keyboard, not just one: from your own `info.json` if the config repo has one,
   else from a built-in table of ZMK boards (about 170) whose layouts are bundled or downloaded
   once from QMK. See [SPEC.md](SPEC.md#which-layout-a-keyboard-is-drawn-with).

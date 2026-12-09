@@ -2,6 +2,7 @@
 //!
 //! Without a keymap it reopens the last one, or shows the welcome screen.
 
+mod agent;
 mod debug_state;
 mod discover;
 mod firmware;
@@ -80,6 +81,14 @@ fn has_display() -> bool {
 }
 
 fn main() -> ExitCode {
+    agent::remember_executable();
+    // An agent started from the assistant pane must not think it is nested in
+    // the one that may have started the app.
+    // SAFETY: no other thread exists yet.
+    unsafe {
+        std::env::remove_var("CLAUDECODE");
+        std::env::remove_var("CLAUDE_CODE_ENTRYPOINT");
+    }
     let args = match parse_args() {
         Ok(args) => args,
         Err(msg) => {

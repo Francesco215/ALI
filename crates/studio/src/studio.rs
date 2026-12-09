@@ -49,6 +49,8 @@ pub struct StudioOptions {
 pub enum StudioEvent {
     /// Ctrl+O (after saving or discarding edits): show the keyboard chooser.
     ChooseKeyboard,
+    /// The top bar's Assistant button.
+    ToggleAssistant,
 }
 
 /// What follows the unsaved-changes prompt once edits are saved or discarded.
@@ -62,7 +64,15 @@ enum AfterPrompt {
 struct UndoEntry {
     source: String,
     layer: usize,
-    key: usize,
+    /// None: the step replaced the whole keymap (the file changed on disk).
+    key: Option<usize>,
+}
+
+/// What something else wrote to the file, and why it was not simply loaded.
+struct Conflict {
+    disk: String,
+    /// It parses; otherwise the only choice is to keep the editor's version.
+    readable: bool,
 }
 
 /// The answers of the unsaved-changes prompt shown when the window is closed.
@@ -86,6 +96,11 @@ pub struct Studio {
     art: Rc<crate::illustration::Art>,
     keymap: Keymap,
     saved_source: String,
+    /// What the file was last seen to hold, when it differs from `saved_source`
+    /// (something else wrote it) and has not been acted on yet.
+    pending_disk: Option<String>,
+    /// A version on disk that was not taken over: the user picks.
+    conflict: Option<Conflict>,
     undo: Vec<UndoEntry>,
     /// Set once the user chose to close (after saving or discarding), so the
     /// close request that follows is not stopped again.
@@ -205,7 +220,11 @@ impl Studio {
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
-                if this.update(cx, |this, cx| this.poll_firmware(cx)).is_err() {
+                let poll = this.update(cx, |this, cx| {
+                    this.poll_disk(cx);
+                    this.poll_firmware(cx);
+                });
+                if poll.is_err() {
                     break;
                 }
             }
@@ -220,6 +239,8 @@ impl Studio {
             art,
             keymap: options.keymap,
             saved_source,
+            pending_disk: None,
+            conflict: None,
             undo: Vec::new(),
             closing: false,
             layout: options.layout,
@@ -284,7 +305,89 @@ impl Studio {
         cx.emit(StudioEvent::ChooseKeyboard);
     }
 
-    fn dirty(&self) -> bool {
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub fn capturing(&self) -> bool {
+        self.capturing
+    }
+
+    pub fn say(&mut self, status: String, cx: &mut Context<Self>) {
+        self.status = status;
+        cx.notify();
+    }
+
+    pub fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.refocus_search(window, cx);
+    }
+
+    /// Show what something else (the assistant, a text editor) wrote to the
+    /// keymap. It is acted on once two polls read the same text, so a file
+    /// caught half written is left alone.
+    fn poll_disk(&mut self, cx: &mut Context<Self>) {
+        let Ok(disk) = std::fs::read_to_string(&self.path) else { return };
+        if disk == self.saved_source {
+            self.pending_disk = None;
+            if self.conflict.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        if self.conflict.as_ref().is_some_and(|c| c.disk == disk) {
+            return;
+        }
+        if self.pending_disk.as_ref() != Some(&disk) {
+            self.pending_disk = Some(disk);
+            return;
+        }
+        self.pending_disk = None;
+        match Keymap::parse(&disk) {
+            Err(err) => {
+                self.status = format!("{} changed on disk but can't be read: {}", self.file_name, err.message);
+                self.conflict = Some(Conflict { disk, readable: false });
+            }
+            Ok(_) if self.dirty() && self.keymap.source() != disk => {
+                self.status = format!("{} changed on disk while you have unsaved changes", self.file_name);
+                self.conflict = Some(Conflict { disk, readable: true });
+            }
+            Ok(keymap) => self.load_from_disk(keymap),
+        }
+        cx.notify();
+    }
+
+    /// Take the file's version. It counts as a save: committed, built, and
+    /// undone with Ctrl+Z like any edit.
+    fn load_from_disk(&mut self, keymap: Keymap) {
+        let source = keymap.source().to_string();
+        let message = firmware_ui::change_summary(&self.saved_source, &keymap);
+        let before = self.keymap.source().to_string();
+        if before != source {
+            self.undo.push(UndoEntry { source: before, layer: self.layer, key: None });
+        }
+        self.keymap = keymap;
+        self.layer = self.layer.min(self.keymap.layers().len().saturating_sub(1));
+        self.conflict = None;
+        self.record_saved(source, message, "Reloaded");
+    }
+
+    /// The banner's answer: `theirs` loads the file's version; otherwise the
+    /// edits here are kept, to be saved over it.
+    fn resolve_conflict(&mut self, theirs: bool, cx: &mut Context<Self>) {
+        let Some(Conflict { disk, .. }) = self.conflict.take() else { return };
+        if theirs {
+            if let Ok(keymap) = Keymap::parse(&disk) {
+                self.load_from_disk(keymap);
+            }
+        } else {
+            self.saved_source = disk;
+            self.status = "Keeping your changes: Save writes them over the file".into();
+        }
+        cx.notify();
+    }
+
+    pub fn dirty(&self) -> bool {
         self.keymap.source() != self.saved_source
     }
 
@@ -336,7 +439,7 @@ impl Studio {
         let applied = match result {
             Ok(()) => {
                 if self.keymap.source() != before {
-                    self.undo.push(UndoEntry { source: before, layer: self.layer, key: index });
+                    self.undo.push(UndoEntry { source: before, layer: self.layer, key: Some(index) });
                     self.status = format!("Key {index}: {}", binding.to_source());
                 } else {
                     self.status = format!("Key {index} is already {}", binding.to_source());
@@ -460,10 +563,15 @@ impl Studio {
                 if entry.layer < self.keymap.layers().len() {
                     self.layer = entry.layer;
                 }
-                self.select_key(entry.key, window, cx);
-                let binding = self.current_binding().map(Binding::to_source).unwrap_or_default();
-                let layer = self.keymap.layers().get(self.layer).map(|l| l.title()).unwrap_or("");
-                self.status = format!("Undid key {} on {layer}: back to {binding}", entry.key);
+                if let Some(key) = entry.key {
+                    self.select_key(key, window, cx);
+                    let binding = self.current_binding().map(Binding::to_source).unwrap_or_default();
+                    let layer = self.keymap.layers().get(self.layer).map(|l| l.title()).unwrap_or("");
+                    self.status = format!("Undid key {key} on {layer}: back to {binding}");
+                } else {
+                    self.sync_raw(window, cx);
+                    self.status = "Undid the changes from the file: save to keep this".into();
+                }
             }
             Err(err) => self.status = format!("Undo failed: {}", err.message),
         }
@@ -481,26 +589,19 @@ impl Studio {
     fn save_with_message(&mut self, message: Option<String>, cx: &mut Context<Self>) -> bool {
         let source = self.keymap.source().to_string();
         let message = message.unwrap_or_else(|| firmware_ui::change_summary(&self.saved_source, &self.keymap));
+        // Never write over a change made by something else without asking.
+        if let Ok(disk) = std::fs::read_to_string(&self.path) {
+            if disk != self.saved_source && disk != source {
+                self.status = format!("Not saved: {} changed on disk", self.file_name);
+                let readable = Keymap::parse(&disk).is_ok();
+                self.conflict = Some(Conflict { disk, readable });
+                cx.notify();
+                return false;
+            }
+        }
         let saved = match save_file(&self.path, source.as_bytes()) {
             Ok(_) => {
-                self.saved_source = source.clone();
-                self.status = format!("Saved {}", self.file_name);
-                let commit = match self.fw.commit(&message) {
-                    Ok(Some(c)) => {
-                        self.history_selected = 0;
-                        self.status = format!("Saved {} · committed {} \"{message}\"", self.file_name, c.short);
-                        Some(c.short)
-                    }
-                    Ok(None) => self.saved_commit(),
-                    Err(e) => {
-                        self.status = format!("Saved {}, but committing it failed: {e}", self.file_name);
-                        None
-                    }
-                };
-                self.fw.saved(source, commit);
-                if self.history_open {
-                    self.reload_history();
-                }
+                self.record_saved(source, message, "Saved");
                 true
             }
             Err(err) => {
@@ -510,6 +611,28 @@ impl Studio {
         };
         cx.notify();
         saved
+    }
+
+    /// The file now holds `source`: commit it and start a background build.
+    fn record_saved(&mut self, source: String, message: String, verb: &str) {
+        self.saved_source = source.clone();
+        self.status = format!("{verb} {}", self.file_name);
+        let commit = match self.fw.commit(&message) {
+            Ok(Some(c)) => {
+                self.history_selected = 0;
+                self.status = format!("{verb} {} · committed {} \"{message}\"", self.file_name, c.short);
+                Some(c.short)
+            }
+            Ok(None) => self.saved_commit(),
+            Err(e) => {
+                self.status = format!("{verb} {}, but committing it failed: {e}", self.file_name);
+                None
+            }
+        };
+        self.fw.saved(source, commit);
+        if self.history_open {
+            self.reload_history();
+        }
     }
 
     /// The window is about to close. With unsaved edits, ask what to do
@@ -639,7 +762,7 @@ impl Studio {
         }
         // While a dialog (the unsaved-changes prompt) is open, it gets the
         // keys; while the keyboard chooser is shown, it does.
-        if !self.active || window.has_active_dialog(cx) {
+        if !self.active || window.has_active_dialog(cx) || crate::agent::has_focus(window, cx) {
             return false;
         }
         // The update card is up: it takes the keys (closing the window
@@ -781,6 +904,13 @@ impl Studio {
             .child(div().flex_1())
             .child(self.render_firmware_pill(cx))
             .child(
+                Button::new("assistant")
+                    .small()
+                    .label("Assistant")
+                    .tooltip(format!("Claude or Codex ({})", crate::agent::SHORTCUT))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StudioEvent::ToggleAssistant))),
+            )
+            .child(
                 Button::new("history")
                     .small()
                     .when(self.history_open, |b| b.selected(true))
@@ -854,6 +984,7 @@ impl Studio {
                 status: self.status.clone(),
                 history_open: self.history_open,
                 firmware: self.fw.debug(),
+                assistant: crate::agent::snapshot(cx),
             };
             let bindings: Vec<String> = (0..self.key_count())
                 .map(|i| {
@@ -1034,6 +1165,43 @@ impl Studio {
     }
 }
 
+impl Studio {
+    fn render_conflict(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let readable = self.conflict.as_ref()?.readable;
+        let message = if readable {
+            "The file was changed outside this editor, and you have unsaved changes."
+        } else {
+            "The file was changed outside this editor into something it can't read."
+        };
+        let bar = h_flex()
+            .flex_none()
+            .w_full()
+            .px_4()
+            .py_2()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary)
+            .child(div().flex_1().child(message))
+            .when(readable, |bar| {
+                bar.child(
+                    Button::new("conflict-theirs")
+                        .small()
+                        .label("Load the file's version")
+                        .on_click(cx.listener(|this, _, _, cx| this.resolve_conflict(true, cx))),
+                )
+            })
+            .child(
+                Button::new("conflict-mine")
+                    .small()
+                    .label("Keep the editor's version")
+                    .on_click(cx.listener(|this, _, _, cx| this.resolve_conflict(false, cx))),
+            );
+        Some(bar.into_any_element())
+    }
+}
+
 impl EventEmitter<StudioEvent> for Studio {}
 
 impl Render for Studio {
@@ -1042,6 +1210,7 @@ impl Render for Studio {
         let keyboard = self.render_keyboard(window, cx);
         let inspector = if self.history_open { self.render_history(cx) } else { self.render_inspector(cx) };
         let flash_panel = self.render_update_sheet(cx);
+        let conflict = self.render_conflict(cx);
         let theme = cx.theme();
         let banner = self.capturing.then(|| {
             h_flex()
@@ -1077,7 +1246,14 @@ impl Render for Studio {
                     .w_full()
                     .child(
                         // The banner floats over the keyboard so keys never move while capturing.
-                        v_flex().relative().flex_1().min_w_0().h_full().child(keyboard).children(banner),
+                        v_flex()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .children(conflict)
+                            .child(keyboard)
+                            .children(banner),
                     )
                     .child(inspector)
                     .children(flash_panel),

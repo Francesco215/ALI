@@ -20,6 +20,7 @@ Layout of the workspace:
 | `crates/zmk-firmware` | Pure Rust, no UI: local firmware builds, UF2 flashing, restarting the keyboard over USB, git history (and the `zmk-fw` CLI). |
 | `crates/zmk-firmware/module/` | A Zephyr module added to every local build: restart into the bootloader on a USB serial signal (see below). |
 | `crates/studio` | The GPUI Kit app (`zmk-keymap-studio` binary). |
+| `crates/studio/src/agent/` | The assistant pane: Claude Code or Codex in a built-in terminal (see below). |
 | `scripts/zmk-setup.sh` | Installs the build environment (built into the binary; the app and `zmk-fw setup` run it). |
 | `data/` | `corne-layout.json` (QMK-style info.json), `zmk-keycodes.json` and `zmk-behaviors.json` (ZMK, MIT, see `data/LICENSE-ZMK`), `keymap-drawer/` (keyboard-to-layout table and layouts from keymap-drawer, MIT, rebuilt by `scripts/vendor-keymap-drawer.py`). |
 | `fixtures/corne.keymap` | A copy of a real hand-written Corne keymap. Never edit it in place: tests copy it. |
@@ -350,3 +351,28 @@ On the welcome screen the file holds `{"screen": "welcome", "switching",
 "page": {"name": "choose"} | {"name": "setup", "keymap", "update"},
 "message", "window"}`. `scripts/xharness.py start -` starts the app without a
 keymap.
+
+## The assistant pane
+
+Ctrl+Shift+A (or **Assistant** in the top bar) opens a terminal under the
+editor that runs the user's own `claude` or `codex`, with their sign-in and
+their approval settings: the app holds no API key and passes no flag that
+skips approvals. Programs are looked for on `PATH`, `~/.local/bin` and
+`~/.npm-global/bin`; `$ZMK_STUDIO_CLAUDE` / `$ZMK_STUDIO_CODEX` override.
+
+- **Change my keyboard** runs in the zmk-config repo and is told which keymap
+  is open.
+- **Fix or improve this app** runs in the source checkout the binary was built
+  from (hidden when there is none). **Restart app** starts the rebuilt binary;
+  **Continue last … chat** reopens the agent's most recent
+  conversation in that folder (its own `--continue` / `resume --last`).
+- **The keymap changing on disk** (by the agent or anything else) is picked up
+  within half a second, committed and built like a save, and can be undone.
+  With unsaved edits, or when the new file can't be parsed, a banner asks what
+  to keep, and Save never writes over a change it has not shown.
+- While the terminal has focus it gets every key except Ctrl+Shift+A;
+  Ctrl+Shift+C / Ctrl+Shift+V copy and paste. Not supported: input methods and
+  dead keys.
+
+`agent/term.rs` is the terminal session (`alacritty_terminal`) and the key
+encoding; `agent/view.rs` paints it.

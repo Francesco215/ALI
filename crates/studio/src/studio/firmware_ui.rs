@@ -676,7 +676,7 @@ impl Studio {
                     self.undo.push(UndoEntry {
                         source: self.keymap.source().to_string(),
                         layer: self.layer,
-                        key: self.selected.unwrap_or(0),
+                        key: Some(self.selected.unwrap_or(0)),
                     });
                     self.keymap = keymap;
                     if self.layer >= self.keymap.layers().len() {
