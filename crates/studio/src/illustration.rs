@@ -216,6 +216,14 @@ pub fn illustration(art: Rc<Art>, scene: Scene) -> AnyElement {
         .into_any_element()
 }
 
+/// A fixed frame for the setup card, including the USB cable and port.
+pub fn connection_picture(art: Rc<Art>, connected: bool) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        paint_scene(bounds, &art, Scene::Connect, if connected { 0.65 } else { 0.0 }, window);
+    })
+    .size_full()
+}
+
 /// A still drawing of the keyboard (`Art::picture`).
 pub fn picture(art: Rc<Art>, w: f32, h: f32, highlight: bool) -> AnyElement {
     canvas(|_, _, _| {}, move |bounds, _, window, _| {

@@ -68,7 +68,14 @@ pub struct Entry {
     pub layout: Option<String>,
 }
 
+struct SearchEntry {
+    board: String,
+    variant: usize,
+    fields: Vec<String>,
+}
+
 pub struct Catalog {
+    search: Vec<SearchEntry>,
     pub source: Source,
     keyboards: HashMap<String, Vec<Entry>>,
     mappings: Vec<(String, String)>,
@@ -107,7 +114,7 @@ impl Catalog {
                 (name, entries)
             })
             .collect();
-        let bundled = raw
+        let bundled: HashMap<String, LayoutSet> = raw
             .layouts
             .into_iter()
             .map(|(name, set)| {
@@ -122,7 +129,52 @@ impl Catalog {
                 (name, LayoutSet { layouts, aliases: set.aliases.into_iter().collect() })
             })
             .collect();
-        Ok(Catalog { source: raw.source, keyboards, mappings: raw.qmk_mappings, bundled })
+        let mut search = Vec::new();
+        for (board, set) in &bundled {
+            for (variant, layout) in set.layouts.iter().enumerate() {
+                let name = board.trim_end_matches("_rotated");
+                let mut fields = vec![name.to_ascii_uppercase(), layout.keys.len().to_string()];
+                for word in name.split(['/', '_', '-']).chain(layout.name.split('_')) {
+                    if !word.is_empty() {
+                        fields.push(word.to_ascii_uppercase());
+                    }
+                }
+                search.push(SearchEntry { board: board.clone(), variant, fields });
+            }
+        }
+        Ok(Catalog { search, source: raw.source, keyboards, mappings: raw.qmk_mappings, bundled })
+    }
+
+    pub fn shape(&self, board: &str, variant: &str) -> Option<&PhysicalLayout> {
+        self.bundled.get(board)?.named(variant)
+    }
+
+    /// Filter bundled shapes locally, ranking compatible layouts first.
+    pub fn search_shapes(&self, query: &str, keys: usize) -> Vec<(&str, &PhysicalLayout)> {
+        let terms: Vec<_> = query.split_whitespace().map(|word| {
+            let word = word.to_ascii_uppercase();
+            let fuzzy = word.chars().filter(|&c| c != '_').collect::<Vec<_>>();
+            (word, fuzzy)
+        }).collect();
+        let mut hits = Vec::new();
+        for entry in &self.search {
+            let score: Option<i32> = terms.iter().map(|(word, fuzzy)| {
+                entry.fields.iter().filter_map(|field| {
+                    let matched = crate::search::name_score(field, word, fuzzy);
+                    if !word.bytes().all(|c| c.is_ascii_digit()) && crate::search::one_typo(word, field) {
+                        Some(matched.unwrap_or(0).max(1500))
+                    } else {
+                        matched
+                    }
+                }).max()
+            }).sum();
+            if let Some(score) = score {
+                let layout = &self.bundled[&entry.board].layouts[entry.variant];
+                hits.push((layout.keys.len() != keys, std::cmp::Reverse(score), entry.board.as_str(), layout));
+            }
+        }
+        hits.sort_by(|a,b| (a.0,a.1,a.2,&a.3.name).cmp(&(b.0,b.1,b.2,&b.3.name)));
+        hits.into_iter().map(|(_,_,board,layout)| (board,layout)).collect()
     }
 
     /// The entries for a ZMK keyboard name (`corne`, `lily58`...), tried as
@@ -194,6 +246,16 @@ mod tests {
 
     fn nothing_cached(_: &str) -> Option<String> {
         None
+    }
+
+    #[test]
+    fn gallery_search_matches_skipped_letters_typos_and_key_counts() {
+        let catalog = Catalog::bundled();
+        for query in ["crn 42", "coren", "CORNE"] {
+            let (board, layout) = catalog.search_shapes(query, 42)[0];
+            assert_eq!((board, layout.keys.len()), ("corne_rotated", 42));
+        }
+        assert!(catalog.search_shapes("xxzzqq", 42).is_empty());
     }
 
     #[test]

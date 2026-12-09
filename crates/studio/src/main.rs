@@ -34,7 +34,7 @@ const USAGE: &str =
     "usage: zmk-keymap-studio [<file.keymap>] [--layout <info.json>] [--layout-name <name>] [--debug-state <file.json>]";
 
 // The icons the app uses beyond gpui-kit's default set.
-gpui_kit::assets::icon_assets!(ExtraIcons, [Keyboard, Usb, Cable, Download, CircleCheckBig, RotateCw, PlugZap]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [Keyboard, Usb, Cable, Download, CircleCheckBig, RotateCw, PlugZap, CloudDownload, Laptop, ArrowDownToLine]);
 
 struct AppAssets;
 
