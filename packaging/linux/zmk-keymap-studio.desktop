@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ALI — ZMK Keymap Studio
+Comment=Edit your keyboard layout
+Exec=zmk-keymap-studio %f
+Icon=zmk-keymap-studio
+StartupWMClass=zmk-keymap-studio
+Categories=Utility;
+Terminal=false

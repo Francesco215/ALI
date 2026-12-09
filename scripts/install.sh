@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Install ALI for the current user, or refresh the managed AppImage on launch.
+set -euo pipefail
+
+main() {
+    local mode=${1:-install} name=ALI-x86_64.AppImage id=zmk-keymap-studio
+    local base=${XDG_DATA_HOME:-"$HOME/.local/share"}
+    local releases=https://github.com/Francesco215/zmk-keymap-studio/releases/latest/download
+    local dir="$base/ali" cli="$HOME/.local/bin/ali"
+    local digest filename launcher icon icon_file local_dist
+    if [[ $mode == --local ]]; then
+        local_dist=$(dirname -- "${BASH_SOURCE[0]}")/../target/dist
+    fi
+
+    [[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'ALI requires 64-bit Intel or AMD Linux.' >&2; return 1; }
+    mkdir -p "$dir"
+    exec 9>"$dir/.install.lock"
+    flock -w 60 9 || { echo 'Another ALI installation is in progress.' >&2; return 1; }
+    stage=$(mktemp -d "$dir/.install.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+
+    download() {
+        if [[ $mode == --local ]]; then
+            cp -- "$local_dist/$1" "$stage/$1"
+            return
+        fi
+        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 10 --max-time 180 --retry 2 "$releases/$1" -o "$stage/$1"
+    }
+    download "$name.sha256"
+    read -r digest filename < "$stage/$name.sha256"
+    [[ $digest =~ ^[0-9a-f]{64}$ && $filename == "$name" ]] || { echo 'Invalid release checksum.' >&2; return 1; }
+    if [[ -f "$dir/$name" && $(sha256sum < "$dir/$name") == "$digest  -" ]]; then
+        if [[ $mode == --update ]]; then echo 'ALI is up to date.'; return; fi
+        cp "$dir/$name" "$stage/$name"
+    else
+        download "$name"
+        (cd "$stage" && printf '%s  %s\n' "$digest" "$name" | sha256sum --check --status) || {
+            echo 'The download failed verification. Try again.' >&2; return 1;
+        }
+    fi
+    chmod 755 "$stage/$name"
+    if [[ $mode != --update ]]; then
+        if [[ -e "$cli" || -L "$cli" ]] && [[ $(readlink "$cli") != "$dir/$name" ]]; then
+            echo "$cli already exists. Move it before installing ALI." >&2; return 1
+        fi
+        mkdir -p "$HOME/.local/bin" "$base/applications" "$base/icons/hicolor/512x512/apps"
+        (cd "$stage" && "./$name" --appimage-extract "$id.png" >/dev/null &&
+            "./$name" --appimage-extract "$id.desktop" >/dev/null)
+        icon_file="$base/icons/hicolor/512x512/apps/$id.png"
+        install -m644 "$stage/squashfs-root/$id.png" "$icon_file"
+        # A file path lets the launcher find the icon even with a stale theme cache.
+        icon=$(printf '%s' "$icon_file" | sed 's/\\/\\\\/g')
+        # Escape an absolute executable path for both desktop-entry parsing stages.
+        launcher=$(printf '%s' "$dir/$name" | sed 's/[%]/%%/g; s/[\\"$`]/\\&/g; s/\\/\\\\/g')
+        while IFS= read -r line; do
+            case "$line" in
+                Exec=*) printf 'Exec="%s" %%f\n' "$launcher";;
+                Icon=*) printf 'Icon=%s\n' "$icon";;
+                *) printf '%s\n' "$line";;
+            esac
+        done < "$stage/squashfs-root/$id.desktop" > "$stage/$id.desktop"
+        install -m644 "$stage/$id.desktop" "$base/applications/$id.desktop"
+        ln -sfnT "$dir/$name" "$cli"
+    fi
+    mv -fT "$stage/$name" "$dir/$name"
+    if [[ $mode == --update ]]; then echo 'Update ready'; else echo 'ALI is installed. Open it from your applications or run ~/.local/bin/ali.'; fi
+}
+
+main "$@"

@@ -18,3 +18,6 @@ ureq = "3"
 alacritty_terminal = "0.26"
 futures = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

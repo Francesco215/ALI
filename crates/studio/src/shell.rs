@@ -135,6 +135,9 @@ struct Opening {
 
 pub struct Shell {
     launch: Launch,
+    checking_update: bool,
+    report_update: bool,
+    update_ready: bool,
     debug_state: Option<Rc<DebugStateWriter>>,
     screen: Option<Screen>,
     /// The keymap that was open when Ctrl+O showed the chooser; back to
@@ -183,6 +186,9 @@ impl Shell {
             _assistant: [events, shortcut],
             debug_state: launch.debug_state.clone().map(|p| Rc::new(DebugStateWriter::new(p))),
             launch,
+            checking_update: false,
+            report_update: false,
+            update_ready: false,
             screen: None,
             previous: None,
             _subscription: None,
@@ -198,7 +204,47 @@ impl Shell {
                 shell.show_welcome(start, false, message, window, cx)
             }
         }
+        if crate::app_update::managed() {
+            shell.check_update(false, cx);
+        }
         shell
+    }
+
+    fn update_status(&self, message: String, cx: &mut Context<Self>) {
+        if let Some(Screen::Studio(studio)) = &self.screen {
+            studio.update(cx, |studio, cx| studio.say(message, cx));
+        }
+    }
+
+    fn check_update(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if manual {
+            if !crate::app_update::managed() {
+                self.update_status("Use the ALI installer to enable in-app updates for this copy.".into(), cx);
+                return;
+            }
+            if self.update_ready {
+                self.update_status("Reopen ALI to use the update.".into(), cx);
+                return;
+            }
+            self.report_update = true;
+            self.update_status("Checking for an ALI update…".into(), cx);
+        }
+        if self.checking_update { return; }
+        self.checking_update = true;
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async { crate::app_update::check() }).await;
+            this.update(cx, |this, cx| {
+                this.checking_update = false;
+                let report = std::mem::take(&mut this.report_update);
+                match result {
+                    Ok(true) => this.update_ready = true,
+                    Ok(false) if report => this.update_status("ALI is up to date.".into(), cx),
+                    Err(message) if report => this.update_status(message, cx),
+                    _ => {}
+                }
+                cx.notify();
+            }).ok();
+        }).detach();
     }
 
     fn show_welcome(
@@ -322,6 +368,7 @@ impl Shell {
 
     fn subscribe_studio(&mut self, studio: &Entity<Studio>, window: &mut Window, cx: &mut Context<Self>) {
         self._subscription = Some(cx.subscribe_in(studio, window, |this, studio, event, window, cx| match event {
+            StudioEvent::UpdateApp => this.check_update(true, cx),
             StudioEvent::ToggleAssistant => this.toggle_assistant(window, cx),
             StudioEvent::Setup => this.leave_studio(studio, welcome::Start::Wizard, window, cx),
             StudioEvent::ChooseKeyboard => this.leave_studio(studio, welcome::Start::Choose, window, cx),

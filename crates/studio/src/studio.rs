@@ -58,6 +58,7 @@ pub enum StudioEvent {
     Setup,
     /// The top bar's Assistant button.
     ToggleAssistant,
+    UpdateApp,
 }
 
 /// What follows the unsaved-changes prompt once edits are saved or discarded.

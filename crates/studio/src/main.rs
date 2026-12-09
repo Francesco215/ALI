@@ -4,6 +4,7 @@
 //! by step.
 
 mod agent;
+mod app_update;
 mod commands;
 mod debug_state;
 mod discover;
@@ -135,6 +136,17 @@ fn main() -> ExitCode {
         gpui_kit::init(cx);
         theme::install(cx);
         let options = WindowOptions {
+            app_id: Some("zmk-keymap-studio".into()),
+            #[cfg(target_os = "linux")]
+            icon: image::load_from_memory_with_format(
+                include_bytes!("../../../packaging/linux/zmk-keymap-studio.png"),
+                image::ImageFormat::Png,
+            )
+            .ok()
+            .map(|icon| {
+                // Keep this small enough for a single X11 property request.
+                std::sync::Arc::new(icon.thumbnail(128, 128).into_rgba8())
+            }),
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
                 size(px(1400.), px(900.)),
