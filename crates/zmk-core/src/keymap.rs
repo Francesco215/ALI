@@ -15,6 +15,20 @@ use tree_sitter::{Node, Parser, Tree};
 pub struct Keymap {
     source: String,
     layers: Vec<Layer>,
+    combos: Vec<Combo>,
+    macros: Vec<String>,
+}
+
+/// Keys pressed together to do something else (`compatible = "zmk,combos"`).
+/// Read-only: shown, not edited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Combo {
+    pub name: String,
+    /// The key numbers that are pressed together. Empty when they are written
+    /// as something other than plain numbers.
+    pub positions: Vec<usize>,
+    /// What it does, as written: `&kp ESC`.
+    pub binding: String,
 }
 
 /// One child node of the `zmk,keymap` node that has a `bindings` property.
@@ -228,7 +242,140 @@ impl Keymap {
             layers.push(Layer { node_name, display_name, bindings });
         }
 
-        Ok(Keymap { source: source.to_string(), layers })
+        let (combos, macros) = collect_extras(root, source);
+        Ok(Keymap { source: source.to_string(), layers, combos, macros })
+    }
+
+    /// The combos, in source order.
+    pub fn combos(&self) -> &[Combo] {
+        &self.combos
+    }
+
+    /// The names of the macros the file defines, in source order.
+    pub fn macros(&self) -> &[String] {
+        &self.macros
+    }
+
+    /// Add a layer called `display_name` after the last one, with every key
+    /// `&trans` (the same as the layer below), laid out row by row like the
+    /// last layer. No other line changes and existing layers keep their
+    /// numbers, so nothing that switches layers is affected.
+    pub fn add_layer(&mut self, display_name: &str) -> Result<(), KeymapError> {
+        let name = layer_name(display_name)?;
+        let tree = parse_tree(&self.source)?;
+        let keymap = find_keymap_node(tree.root_node(), &self.source)
+            .ok_or_else(|| KeymapError::new("no keymap node found"))?;
+        let mut cursor = keymap.walk();
+        let nodes: Vec<Node> = keymap.named_children(&mut cursor).filter(|n| n.kind() == "node").collect();
+        let last = nodes
+            .iter()
+            .rev()
+            .find(|n| find_property(**n, &self.source, "bindings").is_some())
+            .ok_or_else(|| KeymapError::new("the keymap has no layer to copy the shape of"))?;
+        let property = find_property(*last, &self.source, "bindings").expect("checked above");
+        let shape = self.layers.last().ok_or_else(|| KeymapError::new("the keymap has no layers"))?;
+
+        let taken: Vec<&str> = nodes
+            .iter()
+            .filter_map(|n| n.child_by_field_name("name"))
+            .map(|n| text(n, &self.source))
+            .collect();
+        let node_name = unique_node_name(&name, &taken);
+        let newline = if self.source.contains("\r\n") { "\r\n" } else { "\n" };
+        let indent = line_indent(&self.source, last.start_byte());
+        let inner = line_indent(&self.source, property.start_byte());
+
+        // One output line per line of the last layer that holds bindings.
+        let mut rows: Vec<(usize, &str, usize)> = Vec::new();
+        for binding in &shape.bindings {
+            let start = self.source[..binding.span.start].rfind('\n').map_or(0, |i| i + 1);
+            match rows.last_mut() {
+                Some(row) if row.0 == start => row.2 += 1,
+                _ => rows.push((start, line_indent(&self.source, binding.span.start), 1)),
+            }
+        }
+        let mut block = format!("{newline}{newline}{indent}{node_name} {{{newline}");
+        block.push_str(&format!("{inner}display-name = \"{name}\";{newline}"));
+        block.push_str(&format!("{inner}bindings = <{newline}"));
+        for (_, row_indent, keys) in rows {
+            block.push_str(row_indent);
+            block.push_str(&vec!["&trans"; keys].join(" "));
+            block.push_str(newline);
+        }
+        block.push_str(&format!("{inner}>;{newline}{indent}}};"));
+
+        let mut at = last.end_byte();
+        if !self.source[..at].trim_end().ends_with(';') {
+            at += self.source[at..].find(';').map_or(0, |i| i + 1);
+        }
+        let candidate = format!("{}{block}{}", &self.source[..at], &self.source[at..]);
+        let new = Keymap::parse(&candidate)
+            .map_err(|e| KeymapError::new(format!("the keymap with a new layer does not parse: {e}")))?;
+        let unchanged = new.layers.len() == self.layers.len() + 1
+            && self.layers.iter().zip(&new.layers).all(|(a, b)| same_layer(a, b));
+        let added = new.layers.last().is_some_and(|l| {
+            l.title() == name
+                && l.bindings.len() == shape.bindings.len()
+                && l.bindings.iter().all(|b| b.behavior == "&trans" && b.params.is_empty())
+        });
+        if !unchanged || !added {
+            return Err(KeymapError::new("could not add a layer to this keymap without changing the others"));
+        }
+        *self = new;
+        Ok(())
+    }
+
+    /// Give layer `layer` a new display name. Only that one line changes (or
+    /// one is added, when the layer had no name).
+    pub fn rename_layer(&mut self, layer: usize, display_name: &str) -> Result<(), KeymapError> {
+        let name = layer_name(display_name)?;
+        if layer >= self.layers.len() {
+            return Err(KeymapError::new(format!("layer {layer} does not exist")));
+        }
+        let tree = parse_tree(&self.source)?;
+        let keymap = find_keymap_node(tree.root_node(), &self.source)
+            .ok_or_else(|| KeymapError::new("no keymap node found"))?;
+        let mut cursor = keymap.walk();
+        let node = keymap
+            .named_children(&mut cursor)
+            .filter(|n| n.kind() == "node" && find_property(*n, &self.source, "bindings").is_some())
+            .nth(layer)
+            .ok_or_else(|| KeymapError::new(format!("layer {layer} does not exist")))?;
+        let named = find_property(node, &self.source, "display-name")
+            .or_else(|| find_property(node, &self.source, "label"))
+            .and_then(|p| p.child_by_field_name("value"))
+            .filter(|v| v.kind() == "string_literal");
+        let candidate = match named {
+            Some(value) => {
+                format!("{}\"{name}\"{}", &self.source[..value.start_byte()], &self.source[value.end_byte()..])
+            }
+            None => {
+                let property = find_property(node, &self.source, "bindings").expect("filtered above");
+                let newline = if self.source.contains("\r\n") { "\r\n" } else { "\n" };
+                let indent = line_indent(&self.source, property.start_byte());
+                let at = property.start_byte();
+                format!(
+                    "{}display-name = \"{name}\";{newline}{indent}{}",
+                    &self.source[..at],
+                    &self.source[at..]
+                )
+            }
+        };
+        let new = Keymap::parse(&candidate)
+            .map_err(|e| KeymapError::new(format!("the renamed keymap does not parse: {e}")))?;
+        let only_the_name = new.layers.len() == self.layers.len()
+            && self.layers.iter().zip(&new.layers).enumerate().all(|(i, (a, b))| {
+                if i == layer {
+                    b.title() == name && a.node_name == b.node_name && same_bindings(a, b)
+                } else {
+                    same_layer(a, b)
+                }
+            });
+        if !only_the_name {
+            return Err(KeymapError::new("could not rename this layer without changing anything else"));
+        }
+        *self = new;
+        Ok(())
     }
 
     /// The current source text, including all edits.
@@ -349,6 +496,118 @@ impl Keymap {
         }
         Ok(())
     }
+}
+
+fn same_bindings(a: &Layer, b: &Layer) -> bool {
+    a.bindings.len() == b.bindings.len() && a.bindings.iter().zip(&b.bindings).all(|(x, y)| x.same_value(y))
+}
+
+fn same_layer(a: &Layer, b: &Layer) -> bool {
+    a.node_name == b.node_name && a.display_name == b.display_name && same_bindings(a, b)
+}
+
+/// A name that can be written as a `display-name` string.
+fn layer_name(name: &str) -> Result<String, KeymapError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(KeymapError::new("a layer needs a name"));
+    }
+    if name.chars().any(|c| c == '"' || c == '\\' || c.is_control()) {
+        return Err(KeymapError::new("a layer name cannot contain quotes or backslashes"));
+    }
+    if name.chars().count() > 32 {
+        return Err(KeymapError::new("a layer name can be at most 32 characters"));
+    }
+    Ok(name.to_string())
+}
+
+/// "Nav keys" -> `nav_keys_layer`, with a number added when that is taken.
+fn unique_node_name(name: &str, taken: &[&str]) -> String {
+    let mut slug: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    while slug.contains("__") {
+        slug = slug.replace("__", "_");
+    }
+    let slug = slug.trim_matches('_');
+    let base = match slug.chars().next() {
+        None => "new_layer".to_string(),
+        Some(c) if c.is_ascii_digit() => format!("layer_{slug}"),
+        Some(_) => format!("{slug}_layer"),
+    };
+    let mut candidate = base.clone();
+    let mut n = 2;
+    while taken.contains(&candidate.as_str()) {
+        candidate = format!("{base}_{n}");
+        n += 1;
+    }
+    candidate
+}
+
+/// The spaces and tabs that start the line holding byte `at`.
+fn line_indent(source: &str, at: usize) -> &str {
+    let start = source[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = &source[start..];
+    &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
+}
+
+/// The combos and macro names defined anywhere in the file. Anything that
+/// cannot be read is left out: these are only shown.
+fn collect_extras(root: Node, source: &str) -> (Vec<Combo>, Vec<String>) {
+    let mut combos = Vec::new();
+    let mut macros = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        let compatible = (node.kind() == "node")
+            .then(|| find_property(node, source, "compatible"))
+            .flatten()
+            .and_then(|p| string_value(p, source));
+        match compatible.as_deref() {
+            Some("zmk,combos") => {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor).filter(|n| n.kind() == "node") {
+                    let Some(bindings) = find_property(child, source, "bindings") else { continue };
+                    let name = child.child_by_field_name("name").map(|n| text(n, source)).unwrap_or_default();
+                    let binding = bindings
+                        .child_by_field_name("value")
+                        .map(|v| text(v, source).trim_start_matches('<').trim_end_matches('>'))
+                        .unwrap_or_default();
+                    let positions = find_property(child, source, "key-positions")
+                        .and_then(|p| p.child_by_field_name("value"))
+                        .and_then(|v| {
+                            let mut c = v.walk();
+                            v.named_children(&mut c)
+                                .filter(|n| n.kind() != "comment")
+                                .map(|n| parse_int(text(n, source)))
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .unwrap_or_default();
+                    combos.push(Combo {
+                        name: name.to_string(),
+                        positions,
+                        binding: binding.split_whitespace().collect::<Vec<_>>().join(" "),
+                    });
+                }
+            }
+            Some(c) if c.starts_with("zmk,behavior-macro") => {
+                let name = node
+                    .child_by_field_name("label")
+                    .or_else(|| node.child_by_field_name("name"))
+                    .map(|n| text(n, source));
+                if let Some(name) = name {
+                    macros.push(name.to_string());
+                }
+            }
+            _ => {}
+        }
+        // Reversed, so nodes come off the stack in the order they are written.
+        let mut cursor = node.walk();
+        let mut children: Vec<Node> = node.named_children(&mut cursor).collect();
+        children.reverse();
+        stack.extend(children);
+    }
+    (combos, macros)
 }
 
 /// Decide what to replace for a binding at `span` with `new_text`, following
@@ -959,6 +1218,104 @@ mod tests {
             .iter()
             .map(|l| l.bindings.iter().map(Binding::to_source).collect())
             .collect()
+    }
+
+    /// Every line of `before`, in order, is still in `after`.
+    fn only_adds_lines(before: &str, after: &str) -> bool {
+        let mut rest = after.lines();
+        before.lines().all(|line| rest.by_ref().any(|l| l == line))
+    }
+
+    #[test]
+    fn adding_a_layer_only_adds_lines_and_keeps_the_others() {
+        let mut km = fixture();
+        let before = km.source().to_string();
+        km.add_layer("Nav keys").unwrap();
+        assert!(only_adds_lines(&before, km.source()));
+        assert_eq!(km.layers().len(), 4);
+        let new = &km.layers()[3];
+        assert_eq!((new.title(), new.node_name.as_str()), ("Nav keys", "nav_keys_layer"));
+        assert_eq!(new.bindings.len(), 42);
+        assert!(new.bindings.iter().all(|b| b.behavior == "&trans"));
+        // The reserved layers stay after it.
+        let source = km.source();
+        assert!(source.find("nav_keys_layer").unwrap() < source.find("extra_1").unwrap());
+        // Rows follow the layer above: 12 + 12 + 12 + 6.
+        let rows: Vec<usize> = source
+            .lines()
+            .filter(|l| l.trim_start().starts_with("&trans &trans"))
+            .map(|l| l.matches("&trans").count())
+            .collect();
+        assert_eq!(&rows[rows.len() - 4..], [12, 12, 12, 6]);
+        // The same name again gets its own node name.
+        km.add_layer("Nav keys").unwrap();
+        assert_eq!(km.layers()[4].node_name, "nav_keys_layer_2");
+    }
+
+    #[test]
+    fn renaming_a_layer_changes_one_line() {
+        let mut km = fixture();
+        let before = km.source().to_string();
+        km.rename_layer(1, "Numbers").unwrap();
+        assert_eq!(changed_lines(&before, km.source()).len(), 1);
+        assert_eq!(km.layers()[1].title(), "Numbers");
+
+        // A layer without a name gets one, on a line of its own.
+        let source = wrap("&kp A &kp B");
+        let mut km = Keymap::parse(&source).unwrap();
+        km.rename_layer(0, "Base").unwrap();
+        assert_eq!(km.layers()[0].title(), "Base");
+        assert!(only_adds_lines(&source, km.source()));
+        assert_eq!(km.source().lines().count(), source.lines().count() + 1);
+    }
+
+    #[test]
+    fn layer_names_that_would_break_the_file_are_refused() {
+        let mut km = fixture();
+        let before = km.source().to_string();
+        for name in ["", "   ", "a\"b", "a\\b", "a\nb"] {
+            assert!(km.add_layer(name).is_err(), "{name:?}");
+            assert!(km.rename_layer(0, name).is_err(), "{name:?}");
+        }
+        assert!(km.rename_layer(9, "x").is_err());
+        assert_eq!(km.source(), before);
+    }
+
+    #[test]
+    fn combos_and_macros_are_listed() {
+        let source = r#"/ {
+    macros {
+        email: email_macro {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            bindings = <&kp A &kp B>;
+        };
+    };
+    combos {
+        compatible = "zmk,combos";
+        esc {
+            timeout-ms = <50>;
+            key-positions = <0 1>;
+            bindings = <&kp ESC>;
+        };
+        named {
+            key-positions = <POS_A 3>;
+            bindings = <&email>;
+        };
+    };
+    keymap {
+        compatible = "zmk,keymap";
+        base { bindings = <&kp A &kp B &kp C &kp D>; };
+    };
+};
+"#;
+        let km = Keymap::parse(source).unwrap();
+        assert_eq!(km.macros(), ["email"]);
+        assert_eq!(km.combos().len(), 2);
+        assert_eq!(km.combos()[0], Combo { name: "esc".into(), positions: vec![0, 1], binding: "&kp ESC".into() });
+        assert!(km.combos()[1].positions.is_empty());
+        assert_eq!(km.combos()[1].binding, "&email");
+        assert!(fixture().combos().is_empty() && fixture().macros().is_empty());
     }
 
     #[test]

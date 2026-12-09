@@ -20,14 +20,15 @@ use serde_json::{Value, json};
 
 use super::term::{GridSize, Session, encode};
 use super::{Agent, Job, SHORTCUT, app_context, app_source, is_shortcut, keymap_context, keymap_folder};
+use crate::theme;
 
-const BACKGROUND: u32 = 0x101216;
-const FOREGROUND: u32 = 0xd8dbe2;
-const SELECTION: u32 = 0x2f4f7a;
-/// The 16 named colours: normal, then bright.
+const BACKGROUND: u32 = theme::BG_DARK;
+const FOREGROUND: u32 = theme::TEXT;
+const SELECTION: u32 = 0x33467c;
+/// The 16 named colours: normal, then bright. The app's Tokyo Night colours.
 const PALETTE: [u32; 16] = [
-    0x1c1f26, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xc8ccd4, 0x5c6370, 0xff7b86,
-    0xb5e890, 0xffd68a, 0x7cc4ff, 0xe29bff, 0x6fe0ec, 0xffffff,
+    0x15161e, theme::RED, theme::GREEN, theme::AMBER, theme::BLUE, theme::PURPLE, theme::CYAN, 0xa9b1d6,
+    0x565f89, theme::RED, theme::GREEN, theme::AMBER, theme::BLUE, theme::PURPLE, theme::CYAN, theme::TEXT,
 ];
 
 fn palette(index: usize) -> u32 {

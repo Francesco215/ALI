@@ -111,6 +111,28 @@ pub fn plugged_in(ids: &UsbIds) -> bool {
     entries.flatten().any(|e| ids.matches(&e.path()))
 }
 
+/// The names ("Corne") of the plugged-in devices matching `ids`.
+pub fn connected(ids: &UsbIds) -> Vec<String> {
+    names_in(Path::new("/sys/bus/usb/devices"), ids)
+}
+
+fn names_in(devices: &Path, ids: &UsbIds) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(devices) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| ids.matches(&e.path()))
+        .map(|e| {
+            let product = std::fs::read_to_string(e.path().join("product")).unwrap_or_default();
+            match product.trim() {
+                "" => "a ZMK keyboard".to_string(),
+                name => name.to_string(),
+            }
+        })
+        .collect();
+    names.sort();
+    names
+}
+
 /// Ask the keyboard on `tty` to restart into its bootloader (see the
 /// module doc). Returns once the request is sent; the keyboard goes away a
 /// moment later, if its firmware has the module.
@@ -183,6 +205,22 @@ pub fn install_access_command(rule_file: &Path) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugged_keyboards_are_named() {
+        let root = std::env::temp_dir().join(format!("studio-usb-{}", std::process::id()));
+        let device = |name: &str, vid: &str, pid: &str, product: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("idVendor"), vid).unwrap();
+            std::fs::write(dir.join("idProduct"), pid).unwrap();
+            std::fs::write(dir.join("product"), product).unwrap();
+        };
+        device("1-1", "1d50\n", "615e\n", "Corne\n");
+        device("1-2", "046d\n", "c52b\n", "A mouse\n");
+        assert_eq!(names_in(&root, &UsbIds::default()), ["Corne"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn ids_from_build_config() {

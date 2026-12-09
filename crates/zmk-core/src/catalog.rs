@@ -244,16 +244,18 @@ mod tests {
 
     #[test]
     fn a_board_that_is_not_bundled_asks_for_a_download_then_uses_it() {
-        let c = Catalog::bundled();
-        // Find a keyboard whose layout is not built in.
-        let (name, qmk) = c
-            .keyboards
-            .iter()
-            .filter(|(_, e)| e.len() == 1)
-            .filter_map(|(name, e)| Some((name.as_str(), c.qmk_name(e[0].qmk.as_deref()?))))
-            .find(|(_, qmk)| !c.bundled.contains_key(qmk))
-            .expect("some keyboard needs QMK");
-        assert_eq!(c.find(&[name], 0, &nothing_cached), Found::Download(vec![qmk.clone()]));
+        let c = Catalog::parse(
+            r#"{
+                "source": {"repo": "test", "commit": ""},
+                "keyboards": {"test_board": [{"qmk": "test/board", "layout": "LAYOUT_a"}]},
+                "qmk_mappings": [],
+                "layouts": {}
+            }"#,
+        )
+        .unwrap();
+        let name = "test_board";
+        let qmk = "test/board";
+        assert_eq!(c.find(&[name], 0, &nothing_cached), Found::Download(vec![qmk.to_string()]));
 
         let info = r#"{"layouts": {"LAYOUT_a": {"layout": [{"x":0,"y":0},{"x":1,"y":0},{"x":2,"y":0.5}]}}}"#;
         let cached = |k: &str| (k == qmk).then(|| info.to_string());

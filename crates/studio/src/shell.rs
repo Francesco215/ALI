@@ -1,6 +1,6 @@
-//! The window's root: the welcome screen or a keymap, and switching
-//! between them (Ctrl+O). Each keymap gets a fresh `Studio`, so nothing
-//! (undo, jobs, history) carries over from the one before.
+//! The window's root: the welcome screens or a keymap, and switching
+//! between them (Ctrl+O, `:setup`). Each keymap gets a fresh `Studio`, so
+//! nothing (undo, jobs, history) carries over from the one before.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,8 +13,9 @@ use crate::agent::{self, AgentEvent, AgentPane};
 use crate::debug_state::DebugStateWriter;
 use crate::layouts::{self, Cache, Request};
 use crate::settings::Settings;
+use crate::firmware::Firmware;
 use crate::studio::{Studio, StudioEvent, StudioOptions};
-use crate::welcome::{Welcome, WelcomeEvent};
+use crate::welcome::{self, Welcome, WelcomeEvent};
 
 /// What every keymap opened in this window shares.
 #[derive(Clone, Default)]
@@ -47,7 +48,8 @@ pub fn load(path: &Path, launch: &Launch) -> Result<Loaded, String> {
     let source = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let keymap = Keymap::parse(&source).map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
     let request = Request::new(path, &keymap);
-    let resolved = layouts::resolve(&request, load_explicit(launch)?, &Cache::standard());
+    let explicit = load_explicit(launch)?.or_else(|| chosen_layout(path, &keymap));
+    let resolved = layouts::resolve(&request, explicit, &Cache::standard());
     let layout = &resolved.layout;
     let mut status = format!("Loaded {} layers, {} keys ({})", keymap.layers().len(), layout.keys.len(), layout.name);
     if let Some(layer) = keymap.layers().iter().find(|l| l.bindings.len() != layout.keys.len()) {
@@ -71,6 +73,19 @@ pub fn load(path: &Path, launch: &Launch) -> Result<Loaded, String> {
     Ok(Loaded { keymap, layout: resolved.layout, status, upgrade })
 }
 
+/// The layout file the user picked for this keymap, if it still fits it.
+fn chosen_layout(path: &Path, keymap: &Keymap) -> Option<PhysicalLayout> {
+    let path = std::fs::canonicalize(path).ok()?;
+    let file = Settings::load().layouts.remove(&path)?;
+    layout_from(&file, keymap.layers().first()?.bindings.len())
+}
+
+/// The layout in `file` with `keys` keys.
+pub fn layout_from(file: &Path, keys: usize) -> Option<PhysicalLayout> {
+    let json = std::fs::read_to_string(file).ok()?;
+    zmk_core::layout::LayoutSet::from_json(&json).ok()?.with_key_count(keys).cloned()
+}
+
 /// The layout named on the command line, if any.
 pub fn load_explicit(launch: &Launch) -> Result<Option<PhysicalLayout>, String> {
     let Some(path) = &launch.layout else { return Ok(None) };
@@ -84,12 +99,24 @@ pub fn load_explicit(launch: &Launch) -> Result<Option<PhysicalLayout>, String> 
 pub enum Start {
     /// Already loaded (main checked an explicit path before opening the window).
     Keymap { path: PathBuf, loaded: Loaded },
-    Welcome { message: Option<String> },
+    /// `first_run`: nothing was ever opened here, so set up step by step.
+    Welcome { message: Option<String>, first_run: bool },
 }
 
 enum Screen {
     Welcome(Entity<Welcome>),
     Studio(Entity<Studio>),
+}
+
+/// How a keymap is opened.
+#[derive(Default)]
+struct Opening {
+    /// Start the one-time build tools download.
+    start_setup: bool,
+    /// Show the first steps.
+    tour: bool,
+    /// What the setup already started.
+    firmware: Option<Firmware>,
 }
 
 pub struct Shell {
@@ -112,8 +139,10 @@ impl Shell {
         let events = cx.subscribe_in(&assistant, window, |this, _, event, window, cx| match event {
             AgentEvent::Restart => this.restart(cx),
             AgentEvent::Closed => {
-                if let Some(Screen::Studio(studio)) = &this.screen {
-                    studio.update(cx, |s, cx| s.focus_editor(window, cx));
+                match &this.screen {
+                    Some(Screen::Studio(studio)) => studio.update(cx, |s, cx| s.focus_editor(window, cx)),
+                    Some(Screen::Welcome(welcome)) => welcome.update(cx, |w, cx| w.focus_page(window, cx)),
+                    None => {}
                 }
                 cx.notify();
             }
@@ -145,18 +174,36 @@ impl Shell {
             _subscription: None,
         };
         match start {
-            Start::Keymap { path, loaded } => shell.show_studio(path, loaded, false, window, cx),
-            Start::Welcome { message } => shell.show_welcome(false, message, window, cx),
+            Start::Keymap { path, loaded } => shell.show_studio(path, loaded, Opening::default(), window, cx),
+            Start::Welcome { message, first_run } => {
+                let start = match first_run {
+                    true if Settings::claim_first_launch() => welcome::Start::FirstLaunch,
+                    true => welcome::Start::Wizard,
+                    false => welcome::Start::Choose,
+                };
+                shell.show_welcome(start, false, message, window, cx)
+            }
         }
         shell
     }
 
-    fn show_welcome(&mut self, switching: bool, message: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_welcome(
+        &mut self,
+        start: welcome::Start,
+        switching: bool,
+        message: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let debug = self.debug_state.clone();
         let launch = self.launch.clone();
-        let welcome = cx.new(|cx| Welcome::new(switching, message, debug, launch, window, cx));
-        self._subscription = Some(cx.subscribe_in(&welcome, window, |this, _, event, window, cx| match event {
-            WelcomeEvent::Open { keymap, setup } => this.open(keymap.clone(), *setup, window, cx),
+        let welcome = cx.new(|cx| Welcome::new(start, switching, message, debug, launch, window, cx));
+        self._subscription = Some(cx.subscribe_in(&welcome, window, |this, welcome, event, window, cx| match event {
+            WelcomeEvent::Open { keymap, setup, tour } => {
+                let firmware = welcome.update(cx, |w, _| w.take_firmware(keymap));
+                let opening = Opening { start_setup: *setup, tour: *tour, firmware };
+                this.open(keymap.clone(), opening, window, cx)
+            }
             WelcomeEvent::Cancel => {
                 if let Some(studio) = this.previous.take() {
                     studio.update(cx, |s, cx| s.set_active(true, window, cx));
@@ -172,6 +219,19 @@ impl Shell {
         self.assistant.update(cx, |a, cx| a.set_keymap(None, cx));
         window.set_window_title("ZMK Keymap Studio");
         cx.notify();
+    }
+
+    /// Show a welcome screen over the open keymap, keeping it for Cancel.
+    fn leave_studio(
+        &mut self,
+        studio: &Entity<Studio>,
+        start: welcome::Start,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        studio.update(cx, |s, cx| s.set_active(false, window, cx));
+        self.previous = Some(studio.clone());
+        self.show_welcome(start, true, None, window, cx);
     }
 
     fn toggle_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,15 +259,15 @@ impl Shell {
         }
     }
 
-    fn open(&mut self, path: PathBuf, setup: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open(&mut self, path: PathBuf, opening: Opening, window: &mut Window, cx: &mut Context<Self>) {
         match load(&path, &self.launch) {
             Ok(loaded) => {
                 self.previous = None;
-                self.show_studio(path, loaded, setup, window, cx);
+                self.show_studio(path, loaded, opening, window, cx);
             }
             Err(message) => {
                 let switching = self.previous.is_some();
-                self.show_welcome(switching, Some(message), window, cx);
+                self.show_welcome(welcome::Start::Choose, switching, Some(message), window, cx);
             }
         }
     }
@@ -216,7 +276,7 @@ impl Shell {
         &mut self,
         path: PathBuf,
         loaded: Loaded,
-        start_setup: bool,
+        opening: Opening,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -234,7 +294,9 @@ impl Shell {
             debug_state: self.debug_state.clone(),
             initial_status: loaded.status,
             upgrade: loaded.upgrade,
-            start_setup,
+            start_setup: opening.start_setup,
+            firmware: opening.firmware,
+            tour: opening.tour,
         };
         let studio = cx.new(|cx| Studio::new(options, window, cx));
         self.subscribe_studio(&studio, window, cx);
@@ -246,11 +308,8 @@ impl Shell {
     fn subscribe_studio(&mut self, studio: &Entity<Studio>, window: &mut Window, cx: &mut Context<Self>) {
         self._subscription = Some(cx.subscribe_in(studio, window, |this, studio, event, window, cx| match event {
             StudioEvent::ToggleAssistant => this.toggle_assistant(window, cx),
-            StudioEvent::ChooseKeyboard => {
-                studio.update(cx, |s, cx| s.set_active(false, window, cx));
-                this.previous = Some(studio.clone());
-                this.show_welcome(true, None, window, cx);
-            }
+            StudioEvent::Setup => this.leave_studio(studio, welcome::Start::Wizard, window, cx),
+            StudioEvent::ChooseKeyboard => this.leave_studio(studio, welcome::Start::Choose, window, cx),
         }));
     }
 }

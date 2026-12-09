@@ -8,9 +8,9 @@ A native (GPUI) ZMK keymap editor. This spike proves three things on Ubuntu:
 2. **Saving**: loading `fixtures/corne.keymap`, changing one key and saving
    changes exactly one line of the file. Comments, `#include`s, tabs, the
    hand-aligned columns and everything else stay byte-for-byte identical.
-3. **Editing**: a keycode search box that is focused as soon as a key is
-   selected and commits on Enter, plus press-to-assign that turns a real
-   keystroke such as `Ctrl+Shift+T` into `&kp LC(LS(T))`.
+3. **Editing**: a search over keycodes and behaviors that opens with Enter on
+   the selected key and commits on Enter, plus press-to-assign that turns a
+   real keystroke such as `Ctrl+Shift+T` into `&kp LC(LS(T))`.
 
 Layout of the workspace:
 
@@ -22,7 +22,7 @@ Layout of the workspace:
 | `crates/studio` | The GPUI Kit app (`zmk-keymap-studio` binary). |
 | `crates/studio/src/agent/` | The assistant pane: Claude Code or Codex in a built-in terminal (see below). |
 | `scripts/zmk-setup.sh` | Installs the build environment (built into the binary; the app and `zmk-fw setup` run it). |
-| `data/` | `corne-layout.json` (QMK-style info.json), `zmk-keycodes.json` and `zmk-behaviors.json` (ZMK, MIT, see `data/LICENSE-ZMK`), `keymap-drawer/` (keyboard-to-layout table and layouts from keymap-drawer, MIT, rebuilt by `scripts/vendor-keymap-drawer.py`). |
+| `data/` | `corne-layout.json` (QMK-style info.json), `zmk-keycodes.json` and `zmk-behaviors.json` (ZMK, MIT, see `data/LICENSE-ZMK`), `keymap-drawer/` (keyboard-to-layout table and layouts from keymap-drawer, MIT, rebuilt by `scripts/vendor-keymap-drawer.py`), `fonts/` (JetBrains Mono, OFL, built into the binary). |
 | `fixtures/corne.keymap` | A copy of a real hand-written Corne keymap. Never edit it in place: tests copy it. |
 | `docs/gpui-kit-skill/` | GPUI Kit's own API guide (Apache-2.0 / CC BY 4.0). Read it before writing UI code. |
 
@@ -64,6 +64,14 @@ impl Keymap {
     pub fn layers(&self) -> &[Layer];
     /// Replace one binding. Must change only that binding's text, on its own line.
     pub fn set_binding(&mut self, layer: usize, index: usize, binding: &Binding) -> Result<(), KeymapError>;
+    /// A layer after the last one, every key `&trans`, rows like the last
+    /// layer's. Only adds lines; layer numbers do not change.
+    pub fn add_layer(&mut self, display_name: &str) -> Result<(), KeymapError>;
+    /// Change (or add) one `display-name` line.
+    pub fn rename_layer(&mut self, layer: usize, display_name: &str) -> Result<(), KeymapError>;
+    /// Read-only: `zmk,combos` children, and the names of macro behaviors.
+    pub fn combos(&self) -> &[Combo];
+    pub fn macros(&self) -> &[String];
 }
 ```
 
@@ -196,37 +204,84 @@ pub fn keystroke_to_zmk(key: &str, mods: Mods) -> Option<String>;
 `zmk-keymap-studio [<path/to/file.keymap>] [--layout <info.json>] [--layout-name <name>]`.
 Default layout: `data/corne-layout.json`.
 
+The look is a terminal-style editor (`theme.rs`, `tui.rs`): Tokyo Night
+colours, JetBrains Mono, panes with their titles in the border, the current
+**mode** top left and the keys that work now along the bottom. The same
+colours are given to gpui-component's theme, so its inputs, buttons,
+checkboxes and dialogs match. Keys are drawn as key caps, not text.
+
 - **Start**: an explicit keymap opens directly (and must load). Without one
   the app reopens the last keymap (`$XDG_CONFIG_HOME/zmk-keymap-studio/settings.json`,
-  which also keeps the two firmware checkboxes), else shows the **welcome
-  screen**: the zmk-config repos found under the home folder (depth 4, hidden
-  folders and `node_modules`/`target`/… skipped; `$ZMK_STUDIO_SEARCH`
-  overrides where to look), named by shield ("Corne · nice!nano v2"), and
-  **Other Folder…** (the system file picker: a config folder or a `.keymap`).
-  If this computer cannot build the chosen keyboard's firmware yet, a second
-  page offers the one-time download (**Download** / **Not Now**).
-- **Switching keyboards**: Ctrl+O or a click on the keyboard name in the top
-  bar shows the same chooser (with Cancel/Esc back), after the unsaved-changes
-  prompt when there are edits. Each keymap gets a fresh editor, so undo,
-  history and background jobs never carry over; a pending flash is cancelled.
-- **Top bar**: keyboard name (and file name), layer tabs (display-name, else
-  node name), a dirty marker, the firmware pill, **History**, **Save** (also
-  Ctrl+S) and **Update Keyboard** (Ctrl+U). Save writes the keymap source back
-  to the path.
+  which also keeps the two firmware checkboxes and chosen layout files). If
+  nothing was ever opened here, the **setup** runs; if the last keymap no
+  longer loads, the **chooser** shows why. The first launch into setup opens
+  with the violet ALI bitmap wings and a quiet, drifting ASCII field. After
+  about 2.4 seconds it goes to Welcome. Enter, Escape, or **Skip intro**
+  continues immediately. With reduced motion the field stays still. A
+  `first-launch` marker beside the settings file records the visit even if
+  the window closes before a keymap is chosen.
+- **Setup** (`welcome.rs`, also `:setup` and the chooser's "Set up step by
+  step"): one step at a time, with a checklist on the left, a help box for
+  what usually goes wrong, and nothing written to the keyboard.
+  1. Welcome (what will happen; `s` skips to the chooser).
+  2. Plug in: finds ZMK keyboards on USB by themselves (`usb::connected`);
+     "Continue without it" is always offered.
+  3. Key settings: **On this computer** (the zmk-config repos found under
+     the home folder, depth 4, `$ZMK_STUDIO_SEARCH` overrides; or a folder or
+     `.keymap` picked with `o`) or **On GitHub** (`github.rs`: a pasted
+     address is cloned into the home folder; git is never allowed to prompt,
+     so private repositories work only where git is already signed in;
+     nothing is ever pushed). A folder there that is already a clone of that
+     address is used as it is.
+  4. Check the shape: the preview fits the space available above the buttons.
+     `n` picks an `info.json`, remembered for that keymap.
+  5. Building tools: the one-time download only on an explicit click
+     (Enter is "Later"); it keeps running into the editor. Downloads are one
+     at a time across the app: a second one waits for the first.
+  6. First change: in the editor, a card with three steps (click a key,
+     press enter, `:flash`; `:w` when the keymap can't be flashed) that tick
+     as they are done. `:tour` shows it again.
+- **Chooser** (Ctrl+O, a click on the keyboard name, `:open`): the found
+  keyboards, **other folder…**, and the setup. After the unsaved-changes
+  prompt when there are edits. If this computer cannot build the chosen
+  keyboard's firmware yet, a second page offers the one-time download.
+  Each keymap gets a fresh editor, so undo, history and background jobs never
+  carry over; a pending flash is cancelled.
+- **Panes**: Layers (click or `0`–`9`; "+ add a layer"), Combos and Macros
+  (read from the keymap, read-only), Keyboard (config, target, what is on it,
+  the two checkboxes), Keymap, Key (the selected key's behavior and
+  parameters, and what it does in plain words) and Log (past status lines).
+  The status line has the mode, keyboard, layer, an unsaved marker, whether a
+  keyboard is plugged in, the firmware pill, **Assistant**, **History**,
+  **Save** and **Update Keyboard**.
 - **Keyboard**: drawn on a `canvas` so rotated keys are real rotated shapes
-  (GPUI cannot rotate divs or text). Key bodies are rotated rounded
-  rectangles built with `PathBuilder`; the label stays upright, centred on the
-  key's rotated centre. Labels: `&kp X` shows `X` (or its symbol), other
-  behaviors show `mo 1`, `bt BT_SEL 0`, `▽` for `&trans`, blank for `&none`.
-  Clicking uses `PhysicalLayout::hit_test`. The selected key is highlighted.
-- **Inspector** (right side panel, never a modal): the selected key's binding;
-  a search input that gets focus as soon as a key is selected; a result list
-  (one line per keycode: name, then the description greyed out); Up/Down move
-  the highlight, Enter assigns `&kp <name>` and moves the selection to the next
-  key. A raw binding field accepts any text such as `&mo 2` + Enter. A
-  **Press a key** toggle (and shortcut Ctrl+K) captures the next keystroke
-  with `keystroke_to_zmk` and assigns it.
-- **Undo**: Ctrl+Z restores the previous source.
+  (GPUI cannot rotate divs or text): a cap with a side below its face, the
+  selected one lifted with a glow; the label stays upright. Hold-taps show
+  the tap with the hold above (`SFT` over `F`, `L1` over `SPACE`), colour says
+  the kind (amber hold, purple layer). Clicking uses
+  `PhysicalLayout::hit_test`.
+- **Normal mode** (no field focused): click or `h j k l` / arrows select,
+  `enter` or double-click edits, `0`–`9` shows a layer, `/` finds a key, `:`
+  opens the command line, `u` undoes, `?` lists everything. Ctrl+S save,
+  Ctrl+U update the keyboard, Ctrl+H history, Ctrl+O chooser, Ctrl+Z undo,
+  Ctrl+K press-to-assign.
+- **Edit mode** (`studio/editor.rs`, `finder.rs`): one search over keycodes
+  and behaviors. `ent` + Enter is `&kp ENTER`; `mt` asks for the hold, then
+  the tap (the key's own letter offered first); a whole binding such as
+  `&mo 2` is accepted as typed. The right side previews the key and says what
+  it does and what will be written. Enter applies and closes, Shift+Enter
+  applies and goes to the next key, Esc goes back a step. Enter with nothing
+  typed never takes the first of the full keycode list (a repeated Enter
+  would overwrite keys).
+- **Command line** (`commands.rs`), with completions above it: `:w`, `:wq`,
+  `:q`, `:flash`, `:manual` (open the folder with the built firmware),
+  `:layer <name|n>`, `:layer new <name>`, `:layer rename <name>`,
+  `:bind <binding>`, `:undo`, `:history`, `:open`, `:assistant`, `:doctor`,
+  `:tour`, `:setup`, `:help`.
+- **Find** (`/`): jumps to the best match on this layer, else another; ↑ ↓
+  go through the matches, Esc goes back.
+- **Undo**: Ctrl+Z or `u` restores the previous source. Adding or renaming a
+  layer is one undo step.
 
 ### Firmware: build and update the keyboard locally
 
@@ -239,8 +294,8 @@ Update Keyboard explains that and offers **Choose Keyboard…**.
   (ARM toolchain only) and a west workspace for the config's `west.yml` under
   `$ZMK_STUDIO_HOME` (default `~/.cache/zmk-keymap-studio`). The config repo
   is never written to, and nothing is registered in `~/.cmake`. The app asks
-  first (welcome screen, Update Keyboard, or the pill), and editing goes on
-  while it runs.
+  first (the setup, the chooser, Update Keyboard, or the pill), and editing
+  goes on while it runs.
 - **Targets** come from `build.yaml` as GitHub's workflow reads it (board ×
   shield, then `include`). The keymap's target is the central half: a
   `*dongle*` shield, else `*_left`, else the first target.
@@ -282,10 +337,9 @@ Update Keyboard explains that and offers **Choose Keyboard…**.
   it), reloads udev and re-triggers tty devices. Optional: declining keeps
   the reset button. `zmk-fw rule <repo>` prints the rule for a manual
   `sudo tee`.
-- **The update card** is a modal over the dimmed editor (the top bar stays
-  usable, so the window can be moved and closed). While it is up it takes the
-  keyboard: Enter is its main button, Esc its Cancel/Close, other keys do
-  nothing (trying the freshly updated keyboard must not edit the keymap). On top, an animated
+- **The update screen** (FLASH mode) covers everything but the status line,
+  so the window can be moved and closed: the steps on the left (Prepare, Plug
+  in, Restart, Install, Done), the log below, and in the middle an animated
   drawing (`illustration.rs`) made from the real layout: the half being
   updated in its case, with the controller on its inner top edge, a USB-C
   cable and the reset button below the controller. One state at a time, each
@@ -294,21 +348,23 @@ Update Keyboard explains that and offers **Choose Keyboard…**.
   (the cable plugs in) · Restarting (the controller pulses) · Press reset
   twice (the button ripples twice) · Installing (light sweeps across the
   keys) · Your keyboard is up to date (keys turn green, a check mark) ·
-  failed (a red "!"). Under the drawing, Prepare → Restart → Install shows
-  where the update is; then a title, one sentence, one main button. A failed
-  build says "Line 23 of corne.keymap: …"; Show Details has the full output.
-  When the firmware enables ZMK Studio, the done state notes that changes
-  saved in ZMK Studio come first until "Restore Stock Settings".
-- **The welcome screen** draws the chosen keyboard (both halves, each in its
-  case) when the layout is known to match (a Corne with the built-in layout,
-  or any keyboard with `--layout`), with small drawings in the list; the
-  download page shows the half with the arrow. Otherwise an icon.
+  failed (a red "!"). Under it, a title, one sentence, one main button, and
+  once built, `m` to copy the firmware by hand. In a short window the drawing
+  and log use less space so the update state and controls stay visible. Enter
+  activates the main button, Esc cancels or closes the screen, and other keys do nothing (trying the
+  freshly updated keyboard must not edit the keymap). A failed build says
+  "Line 23 of corne.keymap: …"; Show Details has the full output. When the
+  firmware enables ZMK Studio, the done state notes that changes saved in ZMK
+  Studio come first until "Restore Stock Settings".
+- **The chooser** draws small pictures of the keyboards when the layout is
+  known to match; the download page shows the half with the arrow.
 - **What is on the keyboard** (commit, target, time) is remembered per repo in
   `$ZMK_STUDIO_HOME/state.json`.
-- **History** (Ctrl+H) replaces the inspector: the keymap's commits with
-  "On keyboard" / "Built" badges, the selected commit's changed lines, and
-  **Restore** (loads it as an undoable unsaved edit) / **Put on Keyboard**
-  (restore, save as `Restore <hash>: <subject>`, update).
+- **History** (Ctrl+H, `:history`) is a pane on the right: the keymap's
+  commits with "on keyboard" / "built" badges, the selected commit's changed
+  lines, and **Restore** (loads it as an undoable unsaved edit) / **Put on
+  Keyboard** (restore, save as `Restore <hash>: <subject>`, update). Saves
+  that add or rename a layer say so in the commit message.
 
 ### Debug state (for automated checks)
 
@@ -322,10 +378,11 @@ changed:
   "window": {"x": 0, "y": 0, "width": 1400, "height": 900},
   "layer": 0,
   "selected": 13,
-  "focus": "search",            // "search" | "raw" | "capture" | "keyboard" | null
+  "focus": "search",            // "search" (key editor) | "command" | "capture" | "keyboard" | null
+  "mode": "edit",               // "normal" | "edit" | "command" | "find" | "press a key" | "flash"
   "capturing": false,
-  "query": "ent",
-  "results": ["ENTER", "KP_ENTER", "..."], // first 10 visible result names, in order
+  "query": "ent",               // typed in the key editor or the command line
+  "results": ["ENTER", "KP_ENTER", "..."], // first 10 choices (editor) or completions (command)
   "highlighted": 0,
   "dirty": true,
   "status": "Saved corne.keymap", // last status/error message shown in the UI
@@ -346,11 +403,13 @@ changed:
 Key positions are in window-relative logical pixels, so a test clicks at
 `window.x + center.x, window.y + center.y`.
 
-On the welcome screen the file holds `{"screen": "welcome", "switching",
+On the welcome screens the file holds `{"screen": "welcome", "switching",
 "scanning", "keyboards": [{"name", "board", "root", "keymap"}], "selected",
-"page": {"name": "choose"} | {"name": "setup", "keymap", "update"},
-"message", "window"}`. `scripts/xharness.py start -` starts the app without a
-keymap.
+"page": {"name": "choose"} | {"name": "setup", "keymap", "update"} (the
+download page) | {"name": "intro" | "plug" | "keymap" | "shape" | "tools"}
+(setup steps), "message", "connected": ["Corne"], "window"}`.
+The first-launch splash reports `{"screen": "splash", "window": ...}`.
+`scripts/xharness.py start -` starts the app without a keymap.
 
 ## The assistant pane
 
@@ -372,7 +431,8 @@ skips approvals. Programs are looked for on `PATH`, `~/.local/bin` and
   to keep, and Save never writes over a change it has not shown.
 - While the terminal has focus it gets every key except Ctrl+Shift+A;
   Ctrl+Shift+C / Ctrl+Shift+V copy and paste. Not supported: input methods and
-  dead keys.
+  dead keys. Closing the pane returns keyboard input to the current editor,
+  chooser, or setup page.
 
 `agent/term.rs` is the terminal session (`alacritty_terminal`) and the key
 encoding; `agent/view.rs` paints it.

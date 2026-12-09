@@ -11,25 +11,31 @@ use gpui_kit::*;
 use zmk_core::layout::{KeyGeometry, PhysicalLayout};
 
 use crate::keyboard::{KEY_GAP, KeyboardTransform, fill_polygon, key_outline};
+use crate::theme::{self, color};
 
-const ACCENT: Hsla = Hsla { h: 205. / 360., s: 0.95, l: 0.62, a: 1.0 };
-const GOOD: Hsla = Hsla { h: 142. / 360., s: 0.69, l: 0.58, a: 1.0 };
-const RED: Hsla = Hsla { h: 0., s: 0.84, l: 0.66, a: 1.0 };
-
+fn accent() -> Hsla {
+    color(theme::BLUE)
+}
+fn good() -> Hsla {
+    color(theme::GREEN)
+}
+fn bad() -> Hsla {
+    color(theme::RED)
+}
 fn case_fill() -> Hsla {
-    hsla(222. / 360., 0.13, 0.13, 1.0)
+    color(theme::BG_DARK)
 }
 fn case_edge() -> Hsla {
-    hsla(222. / 360., 0.12, 0.26, 1.0)
+    color(theme::BORDER)
 }
 fn key_fill() -> Hsla {
-    hsla(222. / 360., 0.14, 0.21, 1.0)
+    color(theme::SURFACE)
 }
 fn key_edge() -> Hsla {
-    hsla(222. / 360., 0.12, 0.32, 1.0)
+    color(theme::BORDER_STRONG)
 }
 fn board_fill() -> Hsla {
-    hsla(222. / 360., 0.10, 0.08, 1.0)
+    color(0x101119)
 }
 
 /// Which part of the keyboard to draw.
@@ -199,11 +205,10 @@ impl Art {
     }
 }
 
-/// An animated drawing of `scene`, `w` × `h` px.
-pub fn illustration(art: Rc<Art>, scene: Scene, w: f32, h: f32) -> AnyElement {
+/// An animated drawing of `scene` that fills its container.
+pub fn illustration(art: Rc<Art>, scene: Scene) -> AnyElement {
     div()
-        .w(px(w))
-        .h(px(h))
+        .size_full()
         .with_animation(("illustration", scene.index()), scene.animation(), move |d, t| {
             let art = art.clone();
             d.child(canvas(|_, _, _| {}, move |bounds, _, window, _| paint_scene(bounds, &art, scene, t, window)).size_full())
@@ -217,7 +222,7 @@ pub fn picture(art: Rc<Art>, w: f32, h: f32, highlight: bool) -> AnyElement {
         let t = KeyboardTransform::fit_padded(bounds, art.case, 2.0);
         paint_case(&art, &t, window);
         for key in &art.keys {
-            paint_key(key, &t, if highlight { ACCENT.opacity(0.22) } else { key_fill() }, window);
+            paint_key(key, &t, if highlight { accent().opacity(0.22) } else { key_fill() }, window);
         }
     })
     .w(px(w))
@@ -229,7 +234,11 @@ pub fn picture(art: Rc<Art>, w: f32, h: f32, highlight: bool) -> AnyElement {
 const CABLE_ROOM: f32 = 40.0;
 
 fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: &mut Window) {
-    let room = if art.show_controller { CABLE_ROOM } else { 8.0 };
+    let room = if art.show_controller && (scene.plugged() || matches!(scene, Scene::Connect | Scene::Download)) {
+        CABLE_ROOM.min(bounds.size.height.as_f32() * 0.25)
+    } else {
+        8.0
+    };
     let inner = Bounds::new(
         point(bounds.origin.x, bounds.origin.y + px(room)),
         size(bounds.size.width, (bounds.size.height - px(room + 6.0)).max(px(1.0))),
@@ -254,14 +263,14 @@ fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: 
         let fill = match scene {
             Scene::Preparing(Some(p)) => {
                 let lit = (rank as f32 + 0.5) / n as f32 <= p;
-                if lit { mix(key_fill(), ACCENT, 0.45) } else { key_fill() }
+                if lit { mix(key_fill(), accent(), 0.45) } else { key_fill() }
             }
             Scene::Preparing(None) | Scene::Installing => {
                 // A soft band of light sweeping across.
                 let band = (1.0 - ((x - (t * 1.6 - 0.3)).abs() / 0.22)).clamp(0.0, 1.0);
-                mix(key_fill(), ACCENT, 0.55 * band)
+                mix(key_fill(), accent(), 0.55 * band)
             }
-            Scene::Done => mix(key_fill(), GOOD, 0.35 * t),
+            Scene::Done => mix(key_fill(), good(), 0.35 * t),
             Scene::Failed | Scene::Download => key_fill().opacity(0.55),
             _ => key_fill(),
         };
@@ -284,20 +293,20 @@ fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: 
     window.paint_quad(quad(
         board,
         px(0.08 * u),
-        mix(board_fill(), ACCENT, glow * 0.6),
+        mix(board_fill(), accent(), glow * 0.6),
         px(1.0),
-        mix(case_edge(), ACCENT, glow),
+        mix(case_edge(), accent(), glow),
         BorderStyle::default(),
     ));
     let cx = (x0 + x1) / 2.0;
     let port = Bounds::from_corners(at((cx - 0.2, y0 - 0.08)), at((cx + 0.2, y0 + 0.06)));
-    let port_color = if scene.plugged() || scene == Scene::Connect && t > 0.55 { ACCENT } else { key_edge() };
+    let port_color = if scene.plugged() || scene == Scene::Connect && t > 0.55 { accent() } else { key_edge() };
     window.paint_quad(quad(port, px(0.05 * u), port_color, px(0.0), transparent_black(), BorderStyle::default()));
 
     // Restarting: a ring spreads from the controller.
     if scene == Scene::Restarting {
         let c = at((cx, (y0 + y1) / 2.0));
-        ring(window, c, px(0.5 * u + 1.4 * u * t), ACCENT.opacity(0.7 * (1.0 - t)), 2.0);
+        ring(window, c, px(0.5 * u + 1.4 * u * t), accent().opacity(0.7 * (1.0 - t)), 2.0);
     }
 
     // The cable: plugs in (Connect), or stays in.
@@ -349,7 +358,7 @@ fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: 
     window.paint_quad(quad(
         Bounds::new(point(c.x - px(r), c.y - px(r)), size(px(2.0 * r), px(2.0 * r))),
         px(r),
-        if pressing { ACCENT } else { key_edge() },
+        if pressing { accent() } else { key_edge() },
         px(0.0),
         transparent_black(),
         BorderStyle::default(),
@@ -359,7 +368,7 @@ fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: 
         for start in [0.0f32, 0.2] {
             let p = (t - start) / 0.4;
             if (0.0..1.0).contains(&p) {
-                ring(window, c, px(r + 0.8 * u * p), ACCENT.opacity(1.0 - p), 2.0);
+                ring(window, c, px(r + 0.8 * u * p), accent().opacity(1.0 - p), 2.0);
             }
         }
     }
@@ -376,7 +385,7 @@ fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: 
         path.line_to(tip);
         path.line_to(point(tip.x + px(0.32 * u), tip.y - px(0.32 * u)));
         if let Ok(p) = path.build() {
-            window.paint_path(p, ACCENT);
+            window.paint_path(p, accent());
         }
     }
 
@@ -387,14 +396,14 @@ fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: 
 /// keys.
 fn paint_badge(art: &Art, tr: &KeyboardTransform, scene: Scene, t: f32, window: &mut Window) {
     let color = match scene {
-        Scene::Done => GOOD,
-        Scene::Failed => RED,
+        Scene::Done => good(),
+        Scene::Failed => bad(),
         _ => return,
     };
     let n = art.keys.len().max(1) as f32;
     let (sx, sy) = art.keys.iter().map(|k| k.center()).fold((0.0, 0.0), |(x, y), c| (x + c.0, y + c.1));
     let (bx, by) = tr.to_px((sx / n, sy / n));
-    let size_px = 34.0;
+    let size_px = (tr.scale() * 1.15).min(34.0);
     let r = size_px * t.clamp(0.0, 1.0);
     if r < 1.0 {
         return;

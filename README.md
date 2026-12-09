@@ -1,23 +1,72 @@
-# ZMK Keymap Studio
+<p align="center">
+  <img src="docs/images/ali-wings.gif" width="872" alt="Violet bitmap wings with a drifting field of ASCII characters around them">
+</p>
 
-A native desktop editor for [ZMK](https://zmk.dev) keymaps, written in Rust with
-[GPUI Kit](https://crates.io/crates/gpui-kit).
+# ALI · Advanced Layout Interface
 
-- Edits your `.keymap` file in place: saving changes only the lines you touched.
-  Comments, `#include`s and hand-aligned columns stay byte-for-byte identical.
-- Finds your zmk-config repositories and builds and flashes firmware locally.
-- Has Claude Code or Codex built in (Ctrl+Shift+A): ask for keymap changes in your own words,
-  or have them fix the app itself and open a pull request. Uses the one you have installed
-  and signed in to.
-- Draws any keyboard, not just one: from your own `info.json` if the config repo has one,
-  else from a built-in table of ZMK boards (about 170) whose layouts are bundled or downloaded
-  once from QMK. See [SPEC.md](SPEC.md#which-layout-a-keyboard-is-drawn-with).
+A keyboard-first desktop editor for ZMK. Pick a key on a drawing of your board,
+change what it does, and save it straight back to your `.keymap` file.
+Your comments, includes, and hand-aligned columns stay where you put them.
 
-Network use: besides the one-time build tools download, the app fetches a keyboard's layout
-(a few KB) from keyboards.qmk.fm the first time it sees a board whose layout it does not ship.
-It sends nothing but that board's name from a fixed list, and works offline without it.
+*Ali* means *wings* in Italian. The mark is a split keyboard with its wings spread.
 
-See [SPEC.md](SPEC.md) for the design.
+## Give Space a second job
+
+Say you want your right thumb to type a space when tapped and open layer 1 when held.
+Select **Space**, press **Enter**, type `&lt 1 SPACE`, and press **Enter** again.
+You'll see both jobs on the keycap. Type `:w` and press **Enter** to save.
+
+![ALI editing a Corne keymap. The right thumb key shows layer 1 above Space, and the inspector shows its binding.](docs/images/corne-editor.png)
+
+## Run it
+
+With Rust installed, run this from the checkout on Linux.
+
+```sh
+./run.sh
+```
+
+The first launch walks you through finding your keyboard and opening its config.
+To open your own keymap directly, pass its path. To try the Corne pictured above,
+work on a disposable copy.
+
+```sh
+demo_dir=$(mktemp -d)
+cp fixtures/corne.keymap "$demo_dir/corne.keymap"
+./run.sh "$demo_dir/corne.keymap"
+```
+
+## Around the editor
+
+Click a key to select it or double-click to edit. For a keyboard-only session,
+these shortcuts cover the usual moves.
+
+| What you want to do | Keys |
+| --- | --- |
+| Move across the board | Arrow keys or `h` `j` `k` `l` |
+| Jump to a layer or find a binding | `0`–`9` for layers, `/` to search |
+| Change the selected key | `Enter` to edit, `Shift+Enter` to apply and edit the next key |
+| Undo a change or inspect past saves | `u` or `:history` |
+| Build and update a connected keyboard | `:flash` |
+| Show the commands | `?` |
+
+**From source to keyboard.** ALI finds local ZMK config repositories or helps you
+clone one from GitHub. In a supported config, saving can commit the keymap to
+local Git history and build firmware in the background. The first build needs
+a one-time tools download, which ALI offers during setup. Both auto-commit and
+auto-build are optional. You
+choose when to flash, and `:manual` opens the folder with the built firmware.
+
+**Your board on screen.** ALI reads your layout file or looks up the board in a
+catalog covering about 170 ZMK keyboards. When a known layout is missing locally,
+it requests the board name from QMK and caches the result. Editing works offline.
+[How layouts are chosen](SPEC.md#which-layout-a-keyboard-is-drawn-with)
+
+**An assistant in the editor.** Press `Ctrl+Shift+A` to open your installed Claude
+Code or Codex with your existing sign-in and approval settings. You can ask it to
+change the current keymap or work on the editor itself.
+
+ALI is written in Rust with GPUI Kit. [Design and implementation](SPEC.md)
 
 ## Acknowledgements
 
@@ -31,6 +80,8 @@ See [SPEC.md](SPEC.md) for the design.
   its public API.
 - **[ZMK Firmware](https://github.com/zmkfirmware/zmk)** (MIT): the keycode and
   behaviour data in `data/` and the sample keymap in `fixtures/`. See `data/LICENSE-ZMK`.
+- **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)**: the typeface, under
+  the SIL Open Font License (`data/fonts/LICENSE-JetBrainsMono`).
 - **[GPUI Kit](https://crates.io/crates/gpui-kit)**: the UI framework. Its API guide in
   `docs/gpui-kit-skill/` is under Apache-2.0 / CC BY 4.0.
 - **[tree-sitter](https://tree-sitter.github.io)** and `tree-sitter-devicetree`: keymap parsing.

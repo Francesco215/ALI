@@ -16,6 +16,8 @@ pub struct UiSnapshot {
     pub layer: usize,
     pub selected: Option<usize>,
     pub focus: Option<&'static str>,
+    /// "normal", "edit", "command", "find", "press a key" or "flash".
+    pub mode: String,
     pub capturing: bool,
     pub query: String,
     pub results: Vec<String>,
@@ -73,6 +75,7 @@ impl DebugStateWriter {
             "layer": snapshot.layer,
             "selected": snapshot.selected,
             "focus": snapshot.focus,
+            "mode": snapshot.mode,
             "capturing": snapshot.capturing,
             "query": snapshot.query,
             "results": snapshot.results,
