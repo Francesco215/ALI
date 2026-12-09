@@ -216,31 +216,44 @@ checkboxes and dialogs match. Keys are drawn as key caps, not text.
   nothing was ever opened here, the **setup** runs; if the last keymap no
   longer loads, the **chooser** shows why. The first launch into setup opens
   with the violet ALI bitmap wings and a quiet, drifting ASCII field. After
-  about 2.4 seconds it goes to Welcome. Enter, Escape, or **Skip intro**
+  about 2.4 seconds it goes to the USB connection step. Enter, Escape, or **Skip intro**
   continues immediately. With reduced motion the field stays still. A
   `first-launch` marker beside the settings file records the visit even if
   the window closes before a keymap is chosen.
 - **Setup** (`welcome.rs`, also `:setup` and the chooser's "Set up step by
-  step"): one step at a time, with a checklist on the left, a help box for
-  what usually goes wrong, and nothing written to the keyboard.
-  1. Welcome (what will happen; `s` skips to the chooser).
-  2. Plug in: finds ZMK keyboards on USB by themselves (`usb::connected`);
-     "Continue without it" is always offered.
-  3. Key settings: **On this computer** (the zmk-config repos found under
+  step"): a centered card shows the current step, its progress, and at most
+  two short sentences of guidance. The card scrolls in short windows. The USB drawing shows where the cable
+  plugs in, folder and cloud icons distinguish the two keymap sources, and
+  a laptop illustration places the build tools on the computer.
+  1. Connect the keyboard. USB detection advances automatically when a keyboard
+     appears. **Choose manually** continues without a device and **Skip setup**
+     (`s`) opens the chooser.
+  2. Confirm the shape. A single discovered keymap opens its shape preview
+     immediately. With zero or multiple candidates, choose key settings first: **On this computer** (the zmk-config repos found under
      the home folder, depth 4, `$ZMK_STUDIO_SEARCH` overrides; or a folder or
      `.keymap` picked with `o`) or **On GitHub** (`github.rs`: a pasted
      address is cloned into the home folder; git is never allowed to prompt,
      so private repositories work only where git is already signed in;
      nothing is ever pushed). A folder there that is already a clone of that
-     address is used as it is.
-  4. Check the shape: the preview fits the space available above the buttons.
-     `n` picks an `info.json`, remembered for that keymap.
-  5. Building tools: the one-time download only on an explicit click
+     address is used as it is. While the OS enumerates USB devices, Studio
+     keeps looking and offers manual setup. While local discovery or a remote
+     layout lookup is pending, the card names that operation. GitHub shows a
+     download indicator and asks the user to check their Git credentials if
+     the repository rejects their sign-in. Leaving the GitHub step or editing the address lets
+     the current download finish without taking the user away from their new choice.
+     **Other key settings…** lets the user switch to another keymap.
+     `n` opens a gallery of bundled keyboard shapes. Its local search shares
+     keycode name scoring and accepts single-character typos in board names.
+     Shapes with the right key count come first. Click one or press Enter on
+     the first compatible result. A file picker also accepts custom layouts.
+     Studio remembers the selected layout for this keymap. An explicit choice
+     in setup also overrides the launch layout when setup opens the editor.
+  3. Building tools: the one-time download only on an explicit click
      (Enter is "Later"); it keeps running into the editor. Downloads are one
      at a time across the app: a second one waits for the first.
-  6. First change: in the editor, a card with three steps (click a key,
-     press enter, `:flash`; `:w` when the keymap can't be flashed) that tick
-     as they are done. `:tour` shows it again.
+  In the editor, the first-change tour shows one centered instruction above
+  the keyboard at a time: select a key, edit it, then use `:flash` (or `:w`
+  for a standalone keymap). The tour can be skipped or replayed with `:tour`.
 - **Chooser** (Ctrl+O, a click on the keyboard name, `:open`): the found
   keyboards, **other folder…**, and the setup. After the unsaved-changes
   prompt when there are edits. If this computer cannot build the chosen
@@ -406,7 +419,7 @@ Key positions are in window-relative logical pixels, so a test clicks at
 On the welcome screens the file holds `{"screen": "welcome", "switching",
 "scanning", "keyboards": [{"name", "board", "root", "keymap"}], "selected",
 "page": {"name": "choose"} | {"name": "setup", "keymap", "update"} (the
-download page) | {"name": "intro" | "plug" | "keymap" | "shape" | "tools"}
+download page) | {"name": "plug" | "keymap" | "shape" | "gallery" | "tools"}
 (setup steps), "message", "connected": ["Corne"], "window"}`.
 The first-launch splash reports `{"screen": "splash", "window": ...}`.
 `scripts/xharness.py start -` starts the app without a keymap.

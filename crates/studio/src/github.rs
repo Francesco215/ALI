@@ -99,6 +99,9 @@ pub fn clone(url: &str, into: &Path) -> Result<(), String> {
         return Ok(());
     }
     let error = String::from_utf8_lossy(&output.stderr);
+    if error.contains("Authentication failed") {
+        return Err("The repository rejected your sign-in. Check your Git credentials and try again.".into());
+    }
     let private = ["terminal prompts disabled", "could not read Username", "Permission denied", "not found"]
         .iter()
         .any(|s| error.contains(s));

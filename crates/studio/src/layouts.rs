@@ -25,7 +25,7 @@ use zmk_core::layout::{LayoutSet, PhysicalLayout, trim_qmk_api};
 use crate::discover;
 
 /// The Corne layouts, built into the binary.
-const CORNE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/corne-layout.json"));
+pub(crate) const CORNE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/corne-layout.json"));
 
 /// Where QMK keeps every keyboard's metadata.
 const QMK_API: &str = "https://keyboards.qmk.fm/v1/keyboards";
@@ -159,7 +159,8 @@ pub fn resolve(request: &Request, explicit: Option<PhysicalLayout>, cache: &Cach
 /// computer, and `None` rather than a stand-in. Reads the keymap.
 pub fn picture_layout(path: &Path, explicit: Option<&PhysicalLayout>) -> Option<PhysicalLayout> {
     let keymap = Keymap::parse(&std::fs::read_to_string(path).ok()?).ok()?;
-    let resolved = resolve(&Request::new(path, &keymap), explicit.cloned(), &Cache::standard());
+    let chosen = explicit.cloned().or_else(|| crate::shell::chosen_layout(path, &keymap));
+    let resolved = resolve(&Request::new(path, &keymap), chosen, &Cache::standard());
     resolved.is_real().then_some(resolved.layout)
 }
 

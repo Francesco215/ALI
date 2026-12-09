@@ -206,46 +206,25 @@ impl Studio {
     fn render_tour(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tour = self.tour.as_ref()?;
         let sends = self.fw.available();
-        let steps = [
-            (tour.picked, "1 · click a key", "or move with h j k l"),
-            (tour.edited, "2 · press enter", "pick what it does"),
-            if sends {
-                (tour.sent, "3 · type :flash", "to send it to your keyboard")
-            } else {
-                (self.undo.len() > 0 && !self.dirty(), "3 · type :w", "to save it")
-            },
-        ];
-        let next = steps.iter().position(|s| !s.0);
-        let cards = steps.into_iter().enumerate().map(|(i, (done, title, text))| {
-            let current = next == Some(i);
-            let accent = if done { theme::GREEN } else if current { theme::CYAN } else { theme::TEXT_DIM };
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .px(px(10.))
-                .py(px(6.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(color(if current { theme::CYAN } else { theme::BORDER }))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(color(accent))
-                        .child(if done { format!("✓ {title}") } else { title.to_string() }),
-                )
-                .child(div().text_xs().truncate().text_color(color(theme::TEXT_SOFT)).child(text))
-        });
-        let finished = next.is_none();
+        let (instruction, finished) = if !tour.picked {
+            ("Click a key to change what it does.", false)
+        } else if !tour.edited {
+            ("Press Enter to edit the selected key.", false)
+        } else if sends && !tour.sent {
+            ("Type :flash to send your change to the keyboard.", false)
+        } else if !sends && (self.undo.is_empty() || self.dirty()) {
+            ("Type :w to save your change.", false)
+        } else {
+            ("Your first change is complete.", true)
+        };
         Some(
             h_flex()
                 .flex_none()
                 .w_full()
-                .px(px(10.))
+                .justify_center()
                 .pt(px(8.))
                 .gap(px(8.))
-                .items_center()
-                .children(cards)
+                .child(div().text_sm().child(instruction))
                 .child(
                     Button::new("tour-end")
                         .xsmall()

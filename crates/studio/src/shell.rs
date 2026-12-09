@@ -28,6 +28,7 @@ pub struct Launch {
 
 /// A keymap read from disk, with the layout to draw it with.
 pub struct Loaded {
+    pub fallback_grid: bool,
     pub keymap: Keymap,
     pub layout: PhysicalLayout,
     /// The first status line.
@@ -45,10 +46,17 @@ pub struct Upgrade {
 
 /// Read and parse `path`, and pick its layout without using the network.
 pub fn load(path: &Path, launch: &Launch) -> Result<Loaded, String> {
+    load_with_selection(path, launch, None)
+}
+
+fn load_with_selection(path: &Path, launch: &Launch, selection: Option<PhysicalLayout>) -> Result<Loaded, String> {
     let source = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let keymap = Keymap::parse(&source).map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
     let request = Request::new(path, &keymap);
-    let explicit = load_explicit(launch)?.or_else(|| chosen_layout(path, &keymap));
+    let explicit = match selection {
+        Some(layout) if layout.keys.len() == request.key_count => Some(layout),
+        _ => load_explicit(launch)?.or_else(|| chosen_layout(path, &keymap)),
+    };
     let resolved = layouts::resolve(&request, explicit, &Cache::standard());
     let layout = &resolved.layout;
     let mut status = format!("Loaded {} layers, {} keys ({})", keymap.layers().len(), layout.keys.len(), layout.name);
@@ -70,14 +78,20 @@ pub fn load(path: &Path, launch: &Launch) -> Result<Loaded, String> {
         status = format!("{status} ({note})");
     }
     let upgrade = (!resolved.download.is_empty()).then(|| Upgrade { request, wanted: resolved.download.clone() });
-    Ok(Loaded { keymap, layout: resolved.layout, status, upgrade })
+    Ok(Loaded { fallback_grid: !resolved.is_real(), keymap, layout: resolved.layout, status, upgrade })
 }
 
 /// The layout file the user picked for this keymap, if it still fits it.
-fn chosen_layout(path: &Path, keymap: &Keymap) -> Option<PhysicalLayout> {
+pub(crate) fn chosen_layout(path: &Path, keymap: &Keymap) -> Option<PhysicalLayout> {
     let path = std::fs::canonicalize(path).ok()?;
-    let file = Settings::load().layouts.remove(&path)?;
-    layout_from(&file, keymap.layers().first()?.bindings.len())
+    let keys = keymap.layers().first()?.bindings.len();
+    match Settings::load().layouts.remove(&path)? {
+        crate::settings::LayoutChoice::File(file) => layout_from(&file, keys),
+        crate::settings::LayoutChoice::Bundled { board, variant } => {
+            zmk_core::catalog::Catalog::bundled().shape(&board, &variant)
+                .filter(|layout| layout.keys.len() == keys).cloned()
+        }
+    }
 }
 
 /// The layout in `file` with `keys` keys.
@@ -202,7 +216,8 @@ impl Shell {
             WelcomeEvent::Open { keymap, setup, tour } => {
                 let firmware = welcome.update(cx, |w, _| w.take_firmware(keymap));
                 let opening = Opening { start_setup: *setup, tour: *tour, firmware };
-                this.open(keymap.clone(), opening, window, cx)
+                let selection = if *tour { welcome.read(cx).selected_layout() } else { None };
+                this.open(keymap.clone(), opening, selection, window, cx)
             }
             WelcomeEvent::Cancel => {
                 if let Some(studio) = this.previous.take() {
@@ -259,8 +274,8 @@ impl Shell {
         }
     }
 
-    fn open(&mut self, path: PathBuf, opening: Opening, window: &mut Window, cx: &mut Context<Self>) {
-        match load(&path, &self.launch) {
+    fn open(&mut self, path: PathBuf, opening: Opening, selection: Option<PhysicalLayout>, window: &mut Window, cx: &mut Context<Self>) {
+        match load_with_selection(&path, &self.launch, selection) {
             Ok(loaded) => {
                 self.previous = None;
                 self.show_studio(path, loaded, opening, window, cx);

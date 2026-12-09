@@ -2,6 +2,9 @@
 //! ranked search for the inspector's search box, and the mapping from a GPUI
 //! keystroke to a ZMK `&kp` parameter for press-to-assign.
 
+use crate::search::name_score;
+#[cfg(test)]
+use crate::search::{TIER_FUZZY,TIER_SUBSTRING};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -73,18 +76,11 @@ pub struct KeycodeCatalog {
 
 // Score tiers. Each tier is 1000 wide and the within-tier adjustments never
 // exceed 1000, so a better tier always wins regardless of name length.
-const TIER_EXACT: i32 = 6000;
 const TIER_SYMBOL: i32 = 5000;
-const TIER_PREFIX: i32 = 4000;
-const TIER_SUBSTRING: i32 = 3000;
 const TIER_DESCRIPTION: i32 = 2000;
-const TIER_FUZZY: i32 = 1000;
 /// Per character of the returned name: shorter names win within a tier.
 const LENGTH_WEIGHT: i32 = 20;
 const MAX_COUNTED_LENGTH: i32 = 40;
-/// Substring match at the start of an `_`-separated segment (`C_VOL_UP` for
-/// "vol"). Smaller than one character of length: a tie-break only.
-const SEGMENT_BONUS: i32 = 10;
 /// All query words equal description words (not just prefixes).
 const DESCRIPTION_EXACT_BONUS: i32 = 50;
 /// The description starts with the query ("1 and !" for "1"): beats `F1`.
@@ -93,9 +89,6 @@ const DESCRIPTION_FIRST_BONUS: i32 = 5;
 /// a strong signal that the key *is* that character: "!" -> EXCL, not N1
 /// ("1 and ! [Exclamation]").
 const DESCRIPTION_LEADS_BONUS: i32 = 150;
-/// Fuzzy matches: per skipped character, capped.
-const FUZZY_GAP_WEIGHT: i32 = 5;
-const FUZZY_GAP_CAP: i32 = 150;
 
 impl KeycodeCatalog {
     /// Loads data/zmk-keycodes.json via include_str!.
@@ -218,17 +211,7 @@ impl KeycodeCatalog {
             let mut best: Option<(i32, &str)> = None;
             for alias in &code.names {
                 let alias_up = alias.to_ascii_uppercase();
-                let base = if alias_up == q_name {
-                    Some(TIER_EXACT)
-                } else if alias_up.starts_with(&q_name) {
-                    Some(TIER_PREFIX)
-                } else if let Some(pos) = find_substring(&alias_up, &q_name) {
-                    let at_segment = alias_up.as_bytes()[pos - 1] == b'_';
-                    Some(TIER_SUBSTRING + if at_segment { SEGMENT_BONUS } else { 0 })
-                } else {
-                    fuzzy_gaps(&alias_up, &q_fuzzy)
-                        .map(|gaps| TIER_FUZZY - (gaps * FUZZY_GAP_WEIGHT).min(FUZZY_GAP_CAP))
-                };
+                let base = name_score(&alias_up, &q_name, &q_fuzzy);
                 if let Some(base) = base {
                     consider(base - length_cost(alias) + tiebreak, alias, &mut best);
                 }
@@ -299,30 +282,6 @@ fn consider<'a>(score: i32, name: &'a str, best: &mut Option<(i32, &'a str)>) {
     if best.is_none_or(|(s, n)| score > s || (score == s && name.len() < n.len())) {
         *best = Some((score, name));
     }
-}
-
-/// Byte offset of `needle` in `hay` (both ASCII uppercase), skipping offset 0
-/// (that is a prefix match, handled separately).
-fn find_substring(hay: &str, needle: &str) -> Option<usize> {
-    hay.get(1..)?.find(needle).map(|p| p + 1)
-}
-
-/// If `query` is a subsequence of `name`, the number of skipped characters
-/// between the first and last matched character (greedy, left to right).
-fn fuzzy_gaps(name: &str, query: &[char]) -> Option<i32> {
-    if query.len() < 2 {
-        return None; // a single character is covered by the substring tier
-    }
-    let mut chars = name.chars().enumerate();
-    let mut first = None;
-    let mut last = 0;
-    for &qc in query {
-        let (i, _) = chars.by_ref().find(|&(_, c)| c == qc)?;
-        first.get_or_insert(i);
-        last = i;
-    }
-    let first = first?;
-    Some((last - first + 1 - query.len()) as i32)
 }
 
 /// Modifier state of a keystroke.

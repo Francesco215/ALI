@@ -8,6 +8,13 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LayoutChoice {
+    File(PathBuf),
+    Bundled { board: String, variant: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// The keymap opened last; the app reopens it when started without one.
@@ -17,7 +24,7 @@ pub struct Settings {
     /// Commit every save to the config repo's git history.
     pub auto_commit: bool,
     /// Layout files the user picked, by keymap.
-    pub layouts: BTreeMap<PathBuf, PathBuf>,
+    pub layouts: BTreeMap<PathBuf, LayoutChoice>,
 }
 
 impl Default for Settings {

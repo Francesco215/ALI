@@ -15,6 +15,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _, TitleBar, h_flex, v_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
+use zmk_core::catalog::Catalog;
 use zmk_core::keycodes::KeycodeCatalog;
 use zmk_core::keymap::Keymap;
 use zmk_core::layout::PhysicalLayout;
@@ -65,63 +66,33 @@ enum Page {
 /// The setup's steps. The last one, the first change, happens in the editor.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Step {
-    Intro,
     Plug,
     Keymap,
     Shape,
+    Gallery,
     Tools,
 }
 
-const STEPS: [&str; 6] =
-    ["Welcome", "Find your keyboard", "Your key settings", "Check the shape", "Building tools", "First change"];
-
 impl Step {
-    const ALL: [Step; 5] = [Step::Intro, Step::Plug, Step::Keymap, Step::Shape, Step::Tools];
-
-    fn index(self) -> usize {
-        Step::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    fn number(self) -> usize {
+        match self {
+            Step::Plug => 1,
+            Step::Gallery | Step::Shape | Step::Keymap => 2,
+            Step::Tools => 3,
+        }
     }
 
     fn name(self) -> &'static str {
         match self {
-            Step::Intro => "intro",
             Step::Plug => "plug",
             Step::Keymap => "keymap",
             Step::Shape => "shape",
+            Step::Gallery => "gallery",
             Step::Tools => "tools",
         }
     }
 
-    /// The help box: what usually goes wrong here.
-    fn help(self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Step::Intro => (
-                "Never done this before?",
-                "Good, this is made for you. You don't need to know what firmware is.",
-                "Done it many times? Press s to skip straight to opening a keymap.",
-            ),
-            Step::Plug => (
-                "Not showing up?",
-                "Try another cable (many only charge), then another USB port.",
-                "A keyboard that doesn't run ZMK yet won't be seen here: just carry on.",
-            ),
-            Step::Keymap => (
-                "How would I know?",
-                "If you followed a ZMK guide, it's on GitHub, in a project called zmk-config.",
-                "Whoever sold you the keyboard may have sent you the folder or the link.",
-            ),
-            Step::Shape => (
-                "It looks different",
-                "Press n to pick a layout file (info.json, from your keyboard's maker or QMK).",
-                "Your keymap file isn't touched by this choice.",
-            ),
-            Step::Tools => (
-                "Slow or no internet?",
-                "You can edit now: only sending to the keyboard waits for this.",
-                "If it stops, trying again carries on where it left off.",
-            ),
-        }
-    }
+
 }
 
 /// The two places a keymap usually is.
@@ -133,6 +104,8 @@ enum Source {
 
 /// The chosen keymap, drawn for "does this look like your keyboard?".
 struct Preview {
+    fallback_grid: bool,
+    manually_chosen: bool,
     keymap: Keymap,
     layout: PhysicalLayout,
     name: String,
@@ -154,6 +127,7 @@ pub struct Welcome {
     /// A picture of each found keyboard (same order as `keyboards`), drawn
     /// from its own layout when that is known without downloading anything.
     pictures: Vec<Option<Rc<Art>>>,
+    connection_art: Rc<Art>,
     /// The left half of the keyboard being set up, for the download page.
     setup_half: Option<Rc<Art>>,
     /// The ZMK keyboards on USB, by name.
@@ -162,7 +136,11 @@ pub struct Welcome {
     updating_drive: bool,
     source: Source,
     address: Entity<InputState>,
+    shape_search: Entity<InputState>,
+    thumbnails: std::collections::HashMap<(&'static str, &'static str), Rc<Art>>,
+    _shape_subscription: Subscription,
     cloning: bool,
+    open_after_clone: bool,
     clone_error: Option<String>,
     preview: Option<Preview>,
     /// The tools step's download and the keymap it is for, handed on to the
@@ -189,7 +167,7 @@ impl Welcome {
         cx: &mut Context<Self>,
     ) -> Self {
         let scan_launch = launch.clone();
-        let scan = cx.spawn(async move |this, cx| {
+        let scan = cx.spawn_in(window, async move |this, cx| {
             let (found, layouts) = cx
                 .background_executor()
                 .spawn(async move {
@@ -200,12 +178,15 @@ impl Welcome {
                     (found, layouts)
                 })
                 .await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.pictures = layouts.iter().map(|l| l.as_ref().map(|l| Rc::new(Art::picture(l)))).collect();
                 this.keyboards = found;
                 this.scanning = false;
                 if this.keyboards.is_empty() {
                     this.source = Source::GitHub;
+                }
+                if matches!(this.page, Page::Step(Step::Shape)) && this.preview.is_none() {
+                    this.identify_keyboard(window, cx);
                 }
                 cx.notify();
             })
@@ -230,8 +211,12 @@ impl Welcome {
                             cx.notify();
                         }
                     }
-                    if ticks % 6 == 0 && matches!(this.page, Page::Step(Step::Plug)) {
+                    if ticks % 6 == 0 && this.splash_frame.is_none() && matches!(this.page, Page::Step(Step::Plug)) {
+                        let was_found = !this.connected.is_empty() || this.updating_drive;
                         this.look_for_keyboard(cx);
+                        if !was_found && (!this.connected.is_empty() || this.updating_drive) {
+                            this.identify_keyboard(window, cx);
+                        }
                     }
                 });
                 ticks = ticks.wrapping_add(1);
@@ -240,10 +225,26 @@ impl Welcome {
                 }
             }
         });
+        let shape_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search keyboards…"));
+        let shape_subscription = cx.subscribe_in(&shape_search, window, |this, _, event, window, cx| {
+            match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } if matches!(this.page, Page::Step(Step::Gallery)) => {
+                    this.pick_first_shape(window, cx);
+                }
+                _ => {}
+            }
+        });
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("github.com/you/zmk-config"));
         let subscription = cx.subscribe_in(&address, window, |this, _, event, window, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.fetch(window, cx);
+            match event {
+                InputEvent::PressEnter { .. } => this.fetch(window, cx),
+                InputEvent::Change => {
+                    this.open_after_clone = false;
+                    this.clone_error = None;
+                    cx.notify();
+                }
+                _ => {}
             }
         });
         let focus = cx.focus_handle();
@@ -255,7 +256,7 @@ impl Welcome {
             selected: 0,
             page: match start {
                 Start::Choose => Page::Choose,
-                Start::FirstLaunch | Start::Wizard => Page::Step(Step::Intro),
+                Start::FirstLaunch | Start::Wizard => Page::Step(Step::Plug),
             },
             splash_frame: (start == Start::FirstLaunch).then_some(0),
             message,
@@ -263,12 +264,20 @@ impl Welcome {
             debug_state,
             launch,
             pictures: Vec::new(),
+            connection_art: Rc::new(Art::new(
+                &PhysicalLayout::from_json(layouts::CORNE, None).expect("the built-in Corne layout is valid"),
+                Part::Left,
+            )),
             setup_half: None,
             connected: Vec::new(),
             updating_drive: false,
             source: Source::Computer,
             address,
+            shape_search,
+            thumbnails: Default::default(),
+            _shape_subscription: shape_subscription,
             cloning: false,
+            open_after_clone: false,
             clone_error: None,
             preview: None,
             firmware: None,
@@ -281,6 +290,10 @@ impl Welcome {
         }
     }
 
+    pub fn selected_layout(&self) -> Option<PhysicalLayout> {
+        self.preview.as_ref().filter(|p| p.manually_chosen).map(|p| p.layout.clone())
+    }
+
     /// The download the tools step started, for the editor to carry on with.
     pub fn take_firmware(&mut self, keymap: &Path) -> Option<Firmware> {
         let same = self.firmware.as_ref().is_some_and(|(of, _)| of == keymap);
@@ -289,7 +302,9 @@ impl Welcome {
 
     /// Return keyboard input to the current setup or chooser page.
     pub fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.page, Page::Step(Step::Keymap)) && self.source == Source::GitHub {
+        if matches!(self.page, Page::Step(Step::Gallery)) {
+            self.shape_search.update(cx, |s, cx| s.focus(window, cx));
+        } else if matches!(self.page, Page::Step(Step::Keymap)) && self.source == Source::GitHub {
             self.address.update(cx, |s, cx| s.focus(window, cx));
         } else {
             window.focus(&self.focus, cx);
@@ -301,12 +316,10 @@ impl Welcome {
     }
 
     fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(page, Page::Step(Step::Plug)) {
-            self.look_for_keyboard(cx);
-        }
         self.message = None;
         self.page = page;
-        window.focus(&self.focus, cx);
+        self.open_after_clone = false;
+        self.focus_page(window, cx);
         cx.notify();
     }
 
@@ -320,6 +333,17 @@ impl Welcome {
 
     fn step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.go(Page::Step(step), window, cx);
+    }
+
+    fn identify_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scanning {
+            self.step(Step::Shape, window, cx);
+            return;
+        }
+        self.step(Step::Keymap, window, cx);
+        if self.keyboards.len() == 1 {
+            self.continue_selected(window, cx);
+        }
     }
 
     fn look_for_keyboard(&mut self, cx: &mut Context<Self>) {
@@ -337,12 +361,12 @@ impl Welcome {
         match self.page.clone() {
             Page::Choose => self.continue_selected(window, cx),
             Page::Setup { keymap, .. } => cx.emit(WelcomeEvent::Open { keymap, setup: true, tour: false }),
-            Page::Step(Step::Intro) => self.step(Step::Plug, window, cx),
-            Page::Step(Step::Plug) => self.step(Step::Keymap, window, cx),
+            Page::Step(Step::Plug) => self.identify_keyboard(window, cx),
             Page::Step(Step::Keymap) => match self.source {
                 Source::Computer => self.continue_selected(window, cx),
                 Source::GitHub => self.fetch(window, cx),
             },
+            Page::Step(Step::Gallery) => self.pick_first_shape(window, cx),
             Page::Step(Step::Shape) => {
                 if self.preview.is_some() {
                     self.step(Step::Tools, window, cx);
@@ -355,12 +379,13 @@ impl Welcome {
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.page {
             Page::Setup { .. } => self.go(Page::Choose, window, cx),
-            Page::Step(Step::Intro) | Page::Choose => {
+            Page::Step(Step::Plug) | Page::Choose => {
                 if self.switching {
                     cx.emit(WelcomeEvent::Cancel);
                 }
             }
-            Page::Step(step) => self.step(Step::ALL[step.index() - 1], window, cx),
+            Page::Step(Step::Shape | Step::Keymap) => self.step(Step::Plug, window, cx),
+            Page::Step(Step::Gallery | Step::Tools) => self.step(Step::Shape, window, cx),
         }
     }
 
@@ -432,7 +457,7 @@ impl Welcome {
         // The download belongs to the keymap it was started for: stepping
         // back and picking the same one again keeps it.
         self.firmware = self.firmware.take().filter(|(of, _)| *of == keymap);
-        self.preview = Some(Preview { keymap: loaded.keymap, layout: loaded.layout, name });
+        self.preview = Some(Preview { fallback_grid: loaded.fallback_grid, manually_chosen: false, keymap: loaded.keymap, layout: loaded.layout, name });
         self._layout = loaded.upgrade.map(|upgrade| {
             cx.spawn(async move |this, cx| {
                 let found = cx
@@ -441,15 +466,14 @@ impl Welcome {
                         layouts::fetch(&upgrade.request, &upgrade.wanted, &layouts::Cache::standard())
                     })
                     .await;
-                if let Some(layout) = found {
-                    this.update(cx, |this, cx| {
-                        if let Some(preview) = &mut this.preview {
-                            preview.layout = layout;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                }
+                this.update(cx, |this, cx| {
+                    if let (Some(layout), Some(preview)) = (found, &mut this.preview) {
+                        preview.fallback_grid = false;
+                        preview.layout = layout;
+                    }
+                    this._layout = None;
+                    cx.notify();
+                }).ok();
             })
         });
         self.step(Step::Shape, window, cx);
@@ -471,17 +495,20 @@ impl Welcome {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(file) = paths.into_iter().next() else { return };
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 match (shell::layout_from(&file, keys), std::fs::canonicalize(&keymap)) {
                     (Some(layout), Ok(keymap)) => {
                         let file = std::fs::canonicalize(&file).unwrap_or(file);
                         Settings::update(|s| {
-                            s.layouts.insert(keymap, file);
+                            s.layouts.insert(keymap, crate::settings::LayoutChoice::File(file));
                         });
+                        this._layout = None;
                         if let Some(preview) = &mut this.preview {
                             preview.layout = layout;
+                            preview.manually_chosen = true;
+                            preview.fallback_grid = false;
                         }
-                        this.message = None;
+                        this.step(Step::Shape, window, cx);
                     }
                     _ => this.message = Some(format!("{} has no layout with {keys} keys.", file.display())),
                 }
@@ -545,6 +572,7 @@ impl Welcome {
         }
         let into = github::free_folder(&home, &repo);
         self.cloning = true;
+        self.open_after_clone = true;
         self.clone_error = None;
         cx.notify();
         self._clone = Some(cx.spawn_in(window, async move |this, cx| {
@@ -552,6 +580,10 @@ impl Welcome {
             let result = cx.background_executor().spawn(async move { github::clone(&url, &folder) }).await;
             this.update_in(cx, |this, window, cx| {
                 this.cloning = false;
+                if !std::mem::take(&mut this.open_after_clone) {
+                    cx.notify();
+                    return;
+                }
                 match result.map(|()| discover::keyboard(&into)) {
                     Ok(Some(keyboard)) => {
                         // Only if the user is still waiting for it.
@@ -593,6 +625,12 @@ impl Welcome {
         }
         let key = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
+        if matches!(self.page, Page::Step(Step::Gallery)) && self.shape_search.read(cx).focus_handle(cx).contains_focused(window, cx) {
+            if key == "escape" {
+                self.step(Step::Shape, window, cx);
+            }
+            return;
+        }
         // The address field takes its own keys; Esc leaves it.
         if self.address.read(cx).focus_handle(cx).contains_focused(window, cx) {
             if key == "escape" {
@@ -620,8 +658,8 @@ impl Welcome {
             "enter" => return self.next(window, cx),
             "escape" => return self.back(window, cx),
             "o" if listing => return self.browse(window, cx),
-            "s" if matches!(self.page, Page::Step(Step::Intro)) => return self.go(Page::Choose, window, cx),
-            "n" if matches!(self.page, Page::Step(Step::Shape)) => return self.choose_layout(window, cx),
+            "s" if matches!(self.page, Page::Step(Step::Plug)) => return self.go(Page::Choose, window, cx),
+            "n" if matches!(self.page, Page::Step(Step::Shape)) => return self.open_gallery(window, cx),
             // Not Tab: the UI kit moves focus between controls with it.
             "left" | "right" | "h" | "l" if matches!(self.page, Page::Step(Step::Keymap)) => {
                 let other = match self.source {
@@ -636,6 +674,9 @@ impl Welcome {
     }
 
     fn set_source(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source != source {
+            self.open_after_clone = false;
+        }
         self.source = source;
         match source {
             Source::GitHub => self.address.update(cx, |s, cx| s.focus(window, cx)),
@@ -668,6 +709,10 @@ impl Welcome {
                 "page": page,
                 "message": self.message,
                 "connected": self.connected,
+                "source": if self.source == Source::GitHub { "github" } else { "computer" },
+                "cloning": self.cloning,
+                "clone_error": self.clone_error,
+                "looking_up_layout": self._layout.is_some(),
             }),
         );
     }
@@ -710,8 +755,7 @@ impl Welcome {
                 .text_sm()
                 .text_color(color(theme::TEXT_DIM))
                 .child(
-                    "No keymap found on this computer. It's in your zmk-config folder: the one with \
-                     config/west.yml in it.",
+                    "No keymap found on this computer.",
                 )
                 .into_any_element();
         }
@@ -770,6 +814,7 @@ impl Welcome {
 
     fn render_choose(&self, cx: &mut Context<Self>) -> AnyElement {
         let buttons = h_flex()
+            .flex_wrap()
             .gap(px(10.))
             .pt(px(8.))
             .child(self.primary("Open ⏎", cx).disabled(self.keyboards.is_empty()))
@@ -784,7 +829,7 @@ impl Welcome {
                 Button::new("setup")
                     .ghost()
                     .label("Set up step by step")
-                    .on_click(cx.listener(|this, _, window, cx| this.step(Step::Intro, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.step(Step::Plug, window, cx))),
             )
             .child(div().flex_1())
             .when(self.switching, |d| {
@@ -810,15 +855,12 @@ impl Welcome {
         let (title, text) = if update {
             (
                 "Update the build tools",
-                "Your config now asks for a different ZMK version. Keymap Studio downloads what changed; you \
-                 can edit your keymap meanwhile.",
+                "Your keyboard needs updated tools. You can edit while they download.",
             )
         } else {
             (
                 "Get ready to update your keyboard",
-                "Keymap Studio builds your keyboard's firmware right here. It first needs ZMK and its build \
-                 tools: a one-time download of about 3 GB, a few minutes. You can edit your keymap meanwhile. \
-                 Your config folder is not changed.",
+                "Download the tools once to build firmware for your keyboard. You can edit while they download.",
             )
         };
         let later = keymap.clone();
@@ -850,261 +892,85 @@ impl Welcome {
 
     /// One step: its title, a sentence, what it asks, and back / continue.
     fn render_step(&self, step: Step, cx: &mut Context<Self>) -> AnyElement {
-        let (title, lead) = match step {
-            Step::Intro => (
-                "Let's set up your keyboard",
-                "We go one step at a time. About three minutes, and nothing on your keyboard changes until you \
-                 say so.",
-            ),
-            Step::Plug => (
-                "Plug in your keyboard",
-                "Connect it with a USB cable. If it comes in two halves, the left one.",
-            ),
-            Step::Keymap => (
-                "Where are your key settings?",
-                "They live in a small file called a keymap: it says what every key does. Pick the line that \
-                 sounds like you.",
-            ),
-            Step::Shape => (
-                "Does this look like your keyboard?",
-                "Check the shape and number of keys. You can change the letters later.",
-            ),
-            Step::Tools => (
-                "Getting things ready",
-                "Your computer needs a few tools to turn the keymap into something your keyboard understands.",
-            ),
+        let title = match step {
+            Step::Plug => "Connect your keyboard",
+            Step::Keymap => "Where are your key settings?",
+            Step::Shape if self.preview.is_none() => "Looking for key settings on this computer…",
+            Step::Gallery => "Choose another shape",
+            Step::Shape => "Does this look like your keyboard?",
+            Step::Tools => "Build tools",
         };
-        let (content, buttons): (AnyElement, Div) = match step {
-            Step::Intro => self.intro_step(cx),
+        let (content, buttons) = match step {
             Step::Plug => self.plug_step(cx),
             Step::Keymap => self.keymap_step(cx),
             Step::Shape => self.shape_step(cx),
+            Step::Gallery => self.gallery_step(cx),
             Step::Tools => self.tools_step(cx),
         };
-        let shape_step = step == Step::Shape;
-        let content = div()
-            .when(shape_step, |d| d.flex_1().min_h(px(68.)))
-            .when(!shape_step, |d| d.flex_none().pt(px(12.)))
-            .child(content);
-        let page = v_flex()
-            .flex_1()
-            .min_h_0()
+        let body = v_flex()
             .w_full()
-            .px(px(40.))
-            .pt(px(if shape_step { 12. } else { 24. }))
-            .pb(px(if shape_step { 8. } else { 14. }))
-            .gap(px(10.))
-            .child(
-                v_flex()
-                    .id("step")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap(px(8.))
-                    .child(div().flex_none().text_2xl().font_weight(FontWeight::BOLD).child(title))
-                    .child(div().flex_none().max_w(px(760.)).text_color(color(theme::TEXT_SOFT)).child(lead))
-                    .child(content)
-                    .when_some(self.message.clone(), |d, m| {
-                        d.child(div().flex_none().text_sm().text_color(color(theme::RED)).child(m))
-                    }),
-            )
-            .child(buttons);
-
-        let current = step.index();
-        let rail = STEPS.iter().enumerate().map(|(i, name)| {
-            let (mark, mark_color) = if i < current {
-                ("✓", theme::GREEN)
-            } else if i == current {
-                ("▸", theme::CYAN)
-            } else {
-                ("○", theme::TEXT_DIM)
-            };
-            h_flex()
-                .id(("rail", i))
-                .w_full()
-                .gap(px(10.))
-                .px(px(10.))
-                .py(px(7.))
-                .rounded(px(4.))
-                .text_sm()
-                .when(i == current, |d| d.bg(color(theme::BG_HIGHLIGHT)))
-                .when(i > current, |d| d.text_color(color(theme::TEXT_DIM)))
-                // Only back: later steps need what the earlier ones find.
-                .when(i < current, |d| {
-                    d.cursor_pointer()
-                        .hover(|s| s.bg(color(theme::SURFACE)))
-                        .on_click(cx.listener(move |this, _, window, cx| this.step(Step::ALL[i], window, cx)))
-                })
-                .child(div().w(px(14.)).flex_none().text_color(color(mark_color)).child(mark))
-                .child(*name)
-        });
-        let rail = v_flex()
-            .flex_1()
-            .pt(px(14.))
-            .pb(px(12.))
-            .px(px(6.))
-            .gap(px(2.))
-            .children(rail)
-            .child(div().flex_1())
-            .child(
-                div()
-                    .px(px(10.))
-                    .text_xs()
-                    .text_color(color(theme::TEXT_DIM))
-                    .child("About 3 minutes. Step back any time with esc."),
-            );
-        let (help_title, help1, help2) = step.help();
-        let help = v_flex()
-            .w_full()
-            .px(px(18.))
-            .pt(px(14.))
-            .pb(px(10.))
-            .gap(px(2.))
-            .text_xs()
-            .text_color(color(theme::TEXT_SOFT))
-            .child(help1)
-            .child(help2);
-
-        h_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .items_stretch()
-            .gap(px(10.))
-            .p(px(10.))
-            .pt(px(14.))
-            .child(pane("Your setup", theme::CYAN, rail).w(px(270.)).flex_none().h_full())
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .gap(px(14.))
-                    .child(focused_pane(format!("Step {} of 6", current + 1), theme::CYAN, page).flex_1().min_h_0())
-                    .child(pane(format!("? {help_title}"), theme::AMBER, help).flex_none()),
-            )
-            .into_any_element()
-    }
-
-    fn intro_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
-        let plan = [
-            ("1", "Find your keyboard", "you plug it in"),
-            ("2", "Load your key settings", "you say where they are"),
-            ("3", "Get the building tools", "we do this for you"),
-            ("4", "Make your first change", "together"),
-        ];
-        let cards = v_flex().w_full().max_w(px(760.)).gap(px(10.)).children(plan.map(|(n, what, who)| {
-            h_flex()
-                .w_full()
-                .gap(px(16.))
-                .px(px(18.))
-                .py(px(10.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(color(theme::BORDER))
-                .child(div().text_color(color(theme::CYAN)).font_weight(FontWeight::BOLD).child(n))
-                .child(div().flex_1().child(what))
-                .child(div().text_sm().text_color(color(theme::TEXT_DIM)).child(who))
-        }));
-        let buttons = h_flex()
-            .gap(px(10.))
-            .child(
-                Button::new("skip")
-                    .ghost()
-                    .label("s · just open a keymap")
-                    .on_click(cx.listener(|this, _, window, cx| this.go(Page::Choose, window, cx))),
-            )
-            .when(self.switching, |d| {
-                d.child(
-                    Button::new("cancel")
-                        .ghost()
-                        .label("esc · cancel")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Cancel))),
-                )
+            .p(px(24.))
+            .gap(px(18.))
+            .child(div().text_xl().font_weight(FontWeight::BOLD).child(title))
+            .child(div().w_full().when(step == Step::Shape && self.preview.is_some(), |d| d.h(px(240.))).child(content))
+            .when_some(self.message.clone(), |d, m| {
+                d.child(div().text_sm().text_color(color(theme::RED)).child(m))
             })
-            .child(div().flex_1())
-            .child(self.primary("Let's start ⏎", cx));
-        (cards.into_any_element(), buttons)
+            .child(buttons);
+        centered(focused_pane(format!("Setup · {} of 3", step.number()), theme::GREEN, body)
+            .w(px(680.)).max_w(relative(0.96)))
     }
 
     fn plug_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
         let found = !self.connected.is_empty() || self.updating_drive;
-        let tone = if found { theme::GREEN } else { theme::BORDER_STRONG };
-        let dots = (0..15).map(|_| div().h(px(20.)).w(px(28.)).rounded(px(5.)).bg(color(theme::SURFACE)));
-        let drawing = h_flex()
+        let content = v_flex()
             .items_center()
-            .child(
-                h_flex()
-                    .w(px(204.))
-                    .p(px(14.))
-                    .gap(px(8.))
-                    .flex_wrap()
-                    .rounded(px(16.))
-                    .border_2()
-                    .border_color(color(tone))
-                    .children(dots),
-            )
-            .child(div().w(px(150.)).h(px(3.)).bg(color(if found { theme::GREEN } else { theme::BORDER })))
-            .child(
-                div()
-                    .px(px(20.))
-                    .py(px(28.))
-                    .rounded(px(12.))
-                    .border_2()
-                    .border_color(color(theme::BORDER_STRONG))
-                    .text_color(color(theme::TEXT_SOFT))
-                    .child("computer"),
-            );
-        let (title, detail, tone): (String, &str, u32) = if let Some(name) = self.connected.first() {
-            (format!("✓ Found it: {name}"), "Noticed by itself. Nothing was changed on it.", theme::GREEN)
-        } else if self.updating_drive {
-            ("✓ Your keyboard is ready to be written".into(), "It's in update mode: that's fine.", theme::GREEN)
+            .gap(px(14.))
+            .child(div().w(px(250.)).max_w_full().h(px(134.))
+                .child(illustration::connection_picture(self.connection_art.clone(), found)))
+            .child(div().w_full().text_color(color(theme::TEXT_SOFT)).child(if found {
+            "Keyboard connected."
         } else {
-            ("○ Looking for your keyboard…".into(), "It appears here by itself once it's plugged in.", theme::AMBER)
-        };
-        let content = v_flex().gap(px(22.)).child(drawing).child(
-            v_flex()
-                .w_full()
-                .max_w(px(620.))
-                .px(px(18.))
-                .py(px(12.))
-                .gap(px(4.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(color(tone))
-                .child(div().font_weight(FontWeight::BOLD).text_color(color(tone)).child(title))
-                .child(div().text_sm().text_color(color(theme::TEXT_SOFT)).child(detail)),
-        );
-        let buttons = h_flex()
-            .gap(px(10.))
-            .child(self.back_button(cx))
+            "Looking for your keyboard over USB. Connect it with a data cable, using the left half for a split keyboard."
+        }));
+        let buttons = h_flex().flex_wrap().gap(px(8.))
+            .when(self.switching, |d| d.child(Button::new("cancel").ghost().label("Cancel")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Cancel)))))
+            .child(Button::new("skip").ghost().label("Skip setup")
+                .on_click(cx.listener(|this, _, window, cx| this.go(Page::Choose, window, cx))))
             .child(div().flex_1())
-            .child(self.primary(if found { "Continue ⏎" } else { "Continue without it ⏎" }, cx));
+            .child(self.primary(if found { "Continue ⏎" } else { "Choose manually ⏎" }, cx));
         (content.into_any_element(), buttons)
     }
 
     fn keymap_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
-        let choice = |id: &'static str, source: Source, name: &'static str, about: &'static str| {
+        let choice = |id: &'static str, source: Source, name: &'static str| {
             let on = self.source == source;
-            v_flex()
+            h_flex()
                 .id(id)
                 .flex_1()
                 .min_w_0()
                 .px(px(16.))
                 .py(px(10.))
-                .gap(px(2.))
+                .gap(px(10.))
                 .rounded(px(8.))
                 .border_1()
                 .cursor_pointer()
                 .border_color(color(if on { theme::GREEN } else { theme::BORDER }))
                 .when(on, |d| d.bg(color(theme::SURFACE)))
+                .child(svg()
+                    .path(match source {
+                        Source::Computer => "icons/folder-open.svg",
+                        Source::GitHub => "icons/cloud-download.svg",
+                    })
+                    .size(px(32.)).flex_none()
+                    .text_color(color(if on { theme::GREEN } else { theme::TEXT_SOFT })))
                 .child(
                     div()
                         .font_weight(FontWeight::BOLD)
                         .text_color(color(if on { theme::GREEN } else { theme::TEXT }))
                         .child(format!("{} {name}", if on { "●" } else { "○" })),
                 )
-                .child(div().text_xs().text_color(color(theme::TEXT_SOFT)).child(about))
         };
         let choices = h_flex()
             .w_full()
@@ -1112,11 +978,11 @@ impl Welcome {
             .gap(px(10.))
             .items_stretch()
             .child(
-                choice("computer", Source::Computer, "On this computer", "A folder, or a file ending in .keymap.")
+                choice("computer", Source::Computer, "On this computer")
                     .on_click(cx.listener(|this, _, window, cx| this.set_source(Source::Computer, window, cx))),
             )
             .child(
-                choice("github", Source::GitHub, "On GitHub", "Paste its address and we get a copy.")
+                choice("github", Source::GitHub, "On GitHub")
                     .on_click(cx.listener(|this, _, window, cx| this.set_source(Source::GitHub, window, cx))),
             );
         let below = match self.source {
@@ -1143,10 +1009,10 @@ impl Welcome {
                     div()
                         .text_xs()
                         .text_color(color(theme::TEXT_DIM))
-                        .child("A copy is made in your home folder. Nothing is ever sent back."),
+                        .child("Paste the GitHub address to download a copy to your home folder."),
                 )
                 .when(self.cloning, |d| {
-                    d.child(h_flex().gap_2().text_sm().child(Spinner::new().xsmall()).child("Getting it…"))
+                    d.child(h_flex().gap_2().text_sm().child(Spinner::new().xsmall()).child("Downloading the repository…"))
                 })
                 .when_some(self.clone_error.clone(), |d, e| {
                     d.child(div().text_sm().text_color(color(theme::RED)).child(e))
@@ -1159,6 +1025,7 @@ impl Welcome {
             Source::GitHub => ("Get it ⏎", self.cloning),
         };
         let buttons = h_flex()
+            .flex_wrap()
             .gap(px(10.))
             .child(self.back_button(cx))
             .child(div().flex_1())
@@ -1174,7 +1041,11 @@ impl Welcome {
                     .map(|i| KeyLabel::for_binding(preview.keymap.binding(0, i), &self.catalog))
                     .collect();
                 let keys = preview.keymap.layers().first().map_or(0, |l| l.bindings.len());
-                let about = if layout.keys.len() != keys {
+                let about = if self._layout.is_some() {
+                    format!("Looking up the layout for {}…", preview.name)
+                } else if preview.fallback_grid {
+                    format!("Showing {keys} keys in a grid. Choose another shape if you know your layout.")
+                } else if layout.keys.len() != keys {
                     format!("{}: its keymap has {keys} keys, but this drawing has {}.", preview.name, layout.keys.len())
                 } else {
                     format!("{}: {keys} keys", preview.name)
@@ -1206,20 +1077,109 @@ impl Welcome {
                     .child(div().flex_none().text_sm().text_color(color(theme::TEXT_DIM)).text_center().child(about))
                     .into_any_element()
             }
-            None => div().child("No keymap chosen yet.").into_any_element(),
+            None => return (Spinner::new().xsmall().into_any_element(), h_flex().child(self.back_button(cx))),
         };
         let buttons = h_flex()
+            .flex_wrap()
             .gap(px(10.))
             .child(self.back_button(cx))
+            .child(Button::new("other-keymap").ghost().label("Other key settings…")
+                .on_click(cx.listener(|this, _, window, cx| this.step(Step::Keymap, window, cx))))
             .child(div().flex_1())
             .child(
                 Button::new("other-layout")
                     .ghost()
-                    .label("n · no, pick a layout file…")
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_layout(window, cx))),
+                    .label("n · choose another shape…")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_gallery(window, cx))),
             )
-            .child(self.primary("Yes, that's it ⏎", cx));
+            .child(self.primary(if self.preview.as_ref().is_some_and(|p| p.fallback_grid) { "Use grid ⏎" } else { "Yes, that's it ⏎" }, cx));
         (content, buttons)
+    }
+
+    fn open_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview.is_none() {
+            return;
+        }
+        if self.thumbnails.is_empty() {
+            for (board, layout) in Catalog::bundled().search_shapes("", 0) {
+                self.thumbnails.insert((board, &layout.name), Rc::new(Art::picture(layout)));
+            }
+        }
+        self.step(Step::Gallery, window, cx);
+        self.shape_search.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+    }
+
+    fn preview_keys(&self) -> usize {
+        self.preview.as_ref().and_then(|p| p.keymap.layers().first()).map_or(0, |l| l.bindings.len())
+    }
+
+    fn pick_first_shape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.shape_search.read(cx).value();
+        if let Some((board, layout)) = Catalog::bundled().search_shapes(&query, self.preview_keys()).first() {
+            self.pick_shape(board, layout, window, cx);
+        }
+    }
+
+    fn pick_shape(&mut self, board: &str, layout: &PhysicalLayout, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_keys() != layout.keys.len() {
+            return;
+        }
+        let Some(path) = self.chosen_path().and_then(|p| p.canonicalize().ok()) else { return };
+        Settings::update(|settings| {
+            settings.layouts.insert(path, crate::settings::LayoutChoice::Bundled {
+                board: board.to_string(),
+                variant: layout.name.clone(),
+            });
+        });
+        self._layout = None;
+        if let Some(preview) = &mut self.preview {
+            preview.layout = layout.clone();
+            preview.fallback_grid = false;
+            preview.manually_chosen = true;
+        }
+        self.step(Step::Shape, window, cx);
+    }
+
+    fn gallery_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
+        let keys = self.preview_keys();
+        let hits = Catalog::bundled().search_shapes(&self.shape_search.read(cx).value(), keys);
+        let mut results = v_flex().id("shape-results").w_full().h(px(284.)).overflow_y_scroll().gap(px(8.));
+        if hits.is_empty() {
+            results = results.child("No matching keyboards.");
+        }
+        let split = hits.partition_point(|(_, layout)| layout.keys.len() == keys);
+        for (group, title) in [(&hits[..split], format!("Matches your {keys} keys")), (&hits[split..], "Other key counts".into())] {
+            if group.is_empty() {
+                continue;
+            }
+            results = results.child(div().text_xs().text_color(color(theme::TEXT_SOFT)).child(title));
+            for pair in group.chunks(2) {
+                let mut row = h_flex().w_full().gap(px(8.)).flex_none();
+                for &(board, layout) in pair {
+                    let compatible = layout.keys.len() == keys;
+                    let tile = v_flex().id(SharedString::from(format!("{board}:{}", layout.name)))
+                        .w(relative(0.48)).min_w_0().p(px(8.)).rounded(px(5.))
+                        .border_1().border_color(color(theme::BORDER))
+                        .child(illustration::picture(self.thumbnails[&(board, layout.name.as_str())].clone(), 146., 48., compatible))
+                        .child(div().truncate().child(board.trim_end_matches("_rotated").replace('_', " ")))
+                        .child(div().truncate().text_xs().text_color(color(theme::TEXT_SOFT))
+                            .child(format!("{} · {} keys", layout.name.trim_start_matches("LAYOUT_"), layout.keys.len())))
+                        .when(compatible, |d| d.cursor_pointer().hover(|s| s.bg(color(theme::SURFACE)))
+                            .on_click(cx.listener(move |this, _, window, cx| this.pick_shape(board, layout, window, cx))));
+                    row = row.child(tile);
+                }
+                results = results.child(row);
+            }
+        }
+        let content = v_flex().gap(px(8.)).child(Input::new(&self.shape_search)).child(results);
+        let buttons = h_flex().child(self.back_button(cx)).child(div().flex_1()).child(
+            Button::new("layout-file").ghost().label("Open a layout file…")
+                .on_click(cx.listener(|this, _, window, cx| this.choose_layout(window, cx))),
+        );
+        (content.into_any_element(), buttons)
     }
 
     fn tools_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
@@ -1232,12 +1192,7 @@ impl Welcome {
         };
         let repo = self.chosen_path().and_then(|k| ConfigRepo::discover(&k));
         let readiness = repo.as_ref().map(|r| Toolchain::default().readiness(r));
-        let understood = self.preview.as_ref().map(|p| {
-            let layers = p.keymap.layers();
-            let keys = layers.first().map_or(0, |l| l.bindings.len());
-            line("✓", theme::GREEN, format!("Understood your keymap: {keys} keys, {} layers", layers.len()))
-        });
-        let mut list = v_flex().w_full().max_w(px(760.)).gap(px(10.)).children(understood);
+        let mut list = v_flex().w_full();
         // The download offer, or trying a failed one again.
         let mut offer: Option<&'static str> = None;
         let continue_label;
@@ -1247,8 +1202,7 @@ impl Welcome {
                 list = list.child(line(
                     "○",
                     theme::AMBER,
-                    "This keymap isn't part of a zmk-config folder, so it can be edited and saved, but not sent \
-                     to a keyboard from here."
+                    "You can edit and save this keymap. Sending it to a keyboard requires a zmk-config folder."
                         .into(),
                 ));
                 continue_label = "Continue ⏎";
@@ -1261,19 +1215,14 @@ impl Welcome {
                             .child(Spinner::new().xsmall())
                             .child(div().flex_1().min_w_0().text_color(color(theme::AMBER)).child(step)),
                     )
-                    .child(line(
-                        "○",
-                        theme::TEXT_DIM,
-                        "Then a test build, so problems show up now and not later".into(),
-                    ))
                     .child(
                         div()
                             .pt(px(6.))
                             .text_sm()
                             .text_color(color(theme::TEXT_DIM))
-                            .child("You can carry on: this keeps going while you edit."),
+                            .child("The download can finish while you edit."),
                     );
-                continue_label = "Continue meanwhile ⏎";
+                continue_label = "Open editor ⏎";
             }
             (_, Some((SetupState::Failed(error), _))) => {
                 list = list.child(line("✗", theme::RED, crate::firmware::setup_error_line(&error)));
@@ -1286,16 +1235,16 @@ impl Welcome {
             }
             (Some(readiness), _) => {
                 let text = if readiness == Readiness::Outdated {
-                    "Your config asks for a newer ZMK: we fetch what changed."
+                    "Update the tools to build firmware for this keyboard."
                 } else {
-                    "We fetch them once: about 3 GB, a few minutes. Your config folder is not changed."
+                    "Download the tools once to build firmware for this keyboard, or edit now and download later."
                 };
                 list = list.child(line("○", theme::AMBER, text.into()));
-                offer = Some("Download them (3 GB)");
+                offer = Some("Download tools (3 GB)");
                 continue_label = "Later ⏎";
             }
         }
-        let mut buttons = h_flex().gap(px(10.)).child(self.back_button(cx)).child(div().flex_1());
+        let mut buttons = h_flex().flex_wrap().gap(px(10.)).child(self.back_button(cx)).child(div().flex_1());
         // Downloading 3 GB takes a deliberate click: Enter is "Later".
         buttons = match offer {
             Some(label) => buttons
@@ -1313,19 +1262,20 @@ impl Welcome {
                 ),
             None => buttons.child(self.primary(continue_label, cx)),
         };
-        (list.into_any_element(), buttons)
+        let laptop = div().relative().w(px(110.)).h(px(90.))
+            .child(svg().path("icons/laptop.svg").size_full().text_color(color(theme::TEXT_SOFT)))
+            .child(div().absolute().top(px(27.)).left(px(44.)).child(
+                svg().path("icons/arrow-down-to-line.svg").size(px(22.)).text_color(color(theme::CYAN))
+            ));
+        let content = v_flex().items_center().gap(px(12.)).child(laptop).child(list);
+        (content.into_any_element(), buttons)
     }
 
     fn render_hints(&self) -> Div {
         let hints: &[(&str, &str)] = match &self.page {
             Page::Choose => &[("↑ ↓", "choose"), ("enter", "open"), ("o", "other folder")],
             Page::Setup { .. } => &[("enter", "download"), ("esc", "back")],
-            Page::Step(Step::Intro) => &[("enter", "start"), ("s", "skip the setup")],
-            Page::Step(Step::Keymap) => {
-                &[("↑ ↓", "choose"), ("← →", "computer or GitHub"), ("enter", "continue"), ("esc", "back")]
-            }
-            Page::Step(Step::Shape) => &[("enter", "yes"), ("n", "pick a layout"), ("esc", "back")],
-            Page::Step(_) => &[("enter", "continue"), ("esc", "back")],
+            Page::Step(_) => &[],
         };
         tui::hint_bar().children(hints.iter().map(|(k, l)| tui::hint(*k, *l)))
     }
@@ -1378,7 +1328,7 @@ impl Render for Welcome {
         let (mode, note) = match &self.page {
             Page::Choose => (Mode::Welcome, "your keyboards".to_string()),
             Page::Setup { .. } => (Mode::Setup, "build tools".to_string()),
-            Page::Step(step) => (Mode::Setup, format!("step {} of 6", step.index() + 1)),
+            Page::Step(_) => (Mode::Setup, String::new()),
         };
         let status = h_flex()
             .flex_1()
@@ -1386,11 +1336,7 @@ impl Render for Welcome {
             .pr(px(10.))
             .items_center()
             .child(tui::mode_badge(mode))
-            .child(tui::segment(note, theme::TEXT_SOFT))
-            .child(div().flex_1())
-            .when(matches!(self.page, Page::Step(_)), |d| {
-                d.child(tui::segment("✓ nothing on your keyboard changes until you say so", theme::GREEN))
-            });
+            .when(!note.is_empty(), |d| d.child(tui::segment(note, theme::TEXT_SOFT)));
         let page = match self.page.clone() {
             Page::Choose => self.render_choose(cx),
             Page::Setup { keymap, update } => self.render_download(keymap, update, cx),
@@ -1404,6 +1350,6 @@ impl Render for Welcome {
             .text_color(color(theme::TEXT))
             .child(TitleBar::new().h(px(STATUS_HEIGHT)).pl_0().child(status))
             .child(page)
-            .child(self.render_hints())
+            .when(!matches!(self.page, Page::Step(_)), |d| d.child(self.render_hints()))
     }
 }

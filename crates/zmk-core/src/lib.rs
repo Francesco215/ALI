@@ -6,3 +6,4 @@ pub mod catalog;
 pub mod keycodes;
 pub mod keymap;
 pub mod layout;
+mod search;
