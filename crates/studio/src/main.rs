@@ -1,11 +1,15 @@
 //! `zmk-keymap-studio [<file.keymap>] [--layout <info.json>] [--layout-name <name>] [--debug-state <file.json>]`
 //!
-//! Without a keymap it reopens the last one, or shows the welcome screen.
+//! Without a keymap it reopens the last one; on a first run it sets up step
+//! by step.
 
 mod agent;
+mod commands;
 mod debug_state;
 mod discover;
+mod finder;
 mod firmware;
+mod github;
 mod illustration;
 mod keyboard;
 mod layouts;
@@ -13,12 +17,13 @@ mod save;
 mod settings;
 mod shell;
 mod studio;
+mod theme;
+mod tui;
 mod welcome;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::*;
 
 use crate::settings::Settings;
@@ -112,9 +117,9 @@ fn main() -> ExitCode {
         None => match Settings::load().last_keymap {
             Some(path) => match shell::load(&path, &args.launch) {
                 Ok(loaded) => Start::Keymap { path, loaded },
-                Err(msg) => Start::Welcome { message: Some(msg) },
+                Err(msg) => Start::Welcome { message: Some(msg), first_run: false },
             },
-            None => Start::Welcome { message: None },
+            None => Start::Welcome { message: None, first_run: true },
         },
     };
     // Without any display server GPUI would start headless and wait forever
@@ -127,7 +132,7 @@ fn main() -> ExitCode {
     let launch = args.launch;
     gpui_kit::application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
+        theme::install(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,

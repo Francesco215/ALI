@@ -2,6 +2,7 @@
 //! firmware switches. `$XDG_CONFIG_HOME/zmk-keymap-studio/settings.json`
 //! (default `~/.config/...`).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -15,11 +16,13 @@ pub struct Settings {
     pub auto_build: bool,
     /// Commit every save to the config repo's git history.
     pub auto_commit: bool,
+    /// Layout files the user picked, by keymap.
+    pub layouts: BTreeMap<PathBuf, PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { last_keymap: None, auto_build: true, auto_commit: true }
+        Settings { last_keymap: None, auto_build: true, auto_commit: true, layouts: BTreeMap::new() }
     }
 }
 

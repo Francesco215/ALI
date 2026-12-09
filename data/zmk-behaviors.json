@@ -94,10 +94,10 @@
     "includes": ["#include <dt-bindings/zmk/outputs.h>"],
     "commands": [{
       "code": "OUT_BLE",
-      "description": "Prefer sending to USB"
+      "description": "Prefer sending to the current bluetooth profile"
     }, {
       "code": "OUT_USB",
-      "description": "Prefer sending to the current bluetooth profile"
+      "description": "Prefer sending to USB"
     }, {
       "code": "OUT_TOG",
       "description": "Toggle between USB and BLE"

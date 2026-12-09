@@ -1,5 +1,5 @@
 //! The keyboard canvas: one transform from key units to window pixels, key
-//! labels, and painting of rotated rounded keys with upright labels.
+//! labels, and painting of rotated key caps with upright labels.
 //!
 //! The same [`KeyboardTransform`] is used to paint, to map mouse positions back
 //! into key units for `hit_test`, and to report key positions in the debug
@@ -9,6 +9,8 @@ use gpui_kit::*;
 use zmk_core::keycodes::KeycodeCatalog;
 use zmk_core::keymap::Binding;
 use zmk_core::layout::{KeyGeometry, PhysicalLayout};
+
+use crate::theme::{self, alpha, color};
 
 /// Space kept free around the keyboard inside the canvas, in logical px.
 const CANVAS_PADDING: f32 = 28.0;
@@ -70,6 +72,19 @@ impl KeyboardTransform {
     }
 }
 
+/// What kind of thing a key does, for its colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+    /// Types a key.
+    Plain,
+    /// A modifier when held, or for the next key.
+    Hold,
+    /// Changes layer.
+    Layer,
+    /// Everything else (Bluetooth, lights, …).
+    Other,
+}
+
 /// What a key shows: an optional small behavior hint above the main label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyLabel {
@@ -77,6 +92,7 @@ pub struct KeyLabel {
     pub main: String,
     /// Greyed out (`&trans`).
     pub muted: bool,
+    pub kind: KeyKind,
 }
 
 impl KeyLabel {
@@ -88,25 +104,39 @@ impl KeyLabel {
     }
 
     fn for_binding_raw(binding: Option<&Binding>, catalog: &KeycodeCatalog) -> KeyLabel {
+        let label = |hint: Option<&str>, main: String, kind| KeyLabel {
+            hint: hint.map(str::to_string),
+            main,
+            muted: false,
+            kind,
+        };
+        let muted = |main: &str| KeyLabel { hint: None, main: main.into(), muted: true, kind: KeyKind::Plain };
         let Some(binding) = binding else {
-            return KeyLabel { hint: None, main: String::new(), muted: true };
+            return muted("");
         };
         let name = binding.behavior.trim_start_matches('&');
-        match binding.behavior.as_str() {
-            "&trans" => KeyLabel { hint: None, main: "▽".into(), muted: true },
-            "&none" => KeyLabel { hint: None, main: String::new(), muted: true },
-            "&kp" => match keypad_label(&binding.params, catalog) {
-                Some(main) => KeyLabel { hint: Some("KP".into()), main, muted: false },
-                None => KeyLabel { hint: None, main: kp_label(&binding.params, catalog), muted: false },
+        let key = |param: &str| {
+            let params = [param.to_string()];
+            keypad_label(&params, catalog).unwrap_or_else(|| kp_label(&params, catalog))
+        };
+        match (binding.behavior.as_str(), binding.params.as_slice()) {
+            ("&trans", _) => muted("▽"),
+            ("&none", _) => muted(""),
+            ("&kp", params) => match keypad_label(params, catalog) {
+                Some(main) => label(Some("KP"), main, KeyKind::Plain),
+                None => label(None, kp_label(params, catalog), KeyKind::Plain),
             },
-            _ if binding.params.is_empty() => {
-                KeyLabel { hint: None, main: name.to_string(), muted: false }
+            // Hold-taps show what is tapped, with what holding does above it:
+            // `SFT` over `F`, `L1` over `SPACE`.
+            ("&lt", [layer, tap]) => label(Some(&format!("L{layer}")), key(tap), KeyKind::Layer),
+            // `&mt`, and home-row mods the keymap defines itself.
+            (_, [hold, tap]) if short_mod(hold).is_some() => label(short_mod(hold), key(tap), KeyKind::Hold),
+            ("&sk", [param]) => {
+                label(Some("sk"), short_mod(param).map_or_else(|| key(param), str::to_string), KeyKind::Hold)
             }
-            _ => KeyLabel {
-                hint: Some(name.to_string()),
-                main: binding.params.join(" "),
-                muted: false,
-            },
+            ("&mo" | "&tog" | "&to" | "&sl", params) => label(Some(name), params.join(" "), KeyKind::Layer),
+            (_, []) => label(None, name.to_string(), KeyKind::Other),
+            (_, params) => label(Some(name), params.join(" "), KeyKind::Other),
         }
     }
 
@@ -117,6 +147,19 @@ impl KeyLabel {
             Some(hint) => format!("{hint} {}", self.main),
             None => self.main.clone(),
         }
+    }
+}
+
+/// "SFT" for a shift key's name, and so on; None for anything else.
+fn short_mod(param: &str) -> Option<&'static str> {
+    match param {
+        "LSHFT" | "RSHFT" | "LSHIFT" | "RSHIFT" | "LEFT_SHIFT" | "RIGHT_SHIFT" => Some("SFT"),
+        "LCTRL" | "RCTRL" | "LEFT_CONTROL" | "RIGHT_CONTROL" => Some("CTL"),
+        "LALT" | "RALT" | "LEFT_ALT" | "RIGHT_ALT" => Some("ALT"),
+        "LGUI" | "RGUI" | "LEFT_GUI" | "RIGHT_GUI" | "LCMD" | "RCMD" | "LWIN" | "RWIN" | "LMETA" | "RMETA" => {
+            Some("GUI")
+        }
+        _ => None,
     }
 }
 
@@ -171,32 +214,32 @@ pub struct KeyboardPaint {
     pub hovered: Option<usize>,
     /// Keys drawn faded (the half that is not being flashed).
     pub dimmed: Vec<bool>,
+    /// Keys ringed (what a search found).
+    pub marked: Vec<bool>,
+    /// A layer above the first: what it changes is tinted.
+    pub upper_layer: bool,
     pub font: Font,
-    pub mono_font: Font,
 }
 
-struct Palette {
-    key: Hsla,
-    key_hover: Hsla,
-    key_selected: Hsla,
-    border: Hsla,
-    border_selected: Hsla,
-    text: Hsla,
-    text_muted: Hsla,
-    hint: Hsla,
-}
-
-fn palette() -> Palette {
-    Palette {
-        key: hsla(222. / 360., 0.14, 0.19, 1.0),
-        key_hover: hsla(222. / 360., 0.14, 0.25, 1.0),
-        key_selected: hsla(212. / 360., 0.55, 0.30, 1.0),
-        border: hsla(222. / 360., 0.12, 0.30, 1.0),
-        border_selected: hsla(205. / 360., 0.95, 0.62, 1.0),
-        text: hsla(0.0, 0.0, 0.94, 1.0),
-        text_muted: hsla(0.0, 0.0, 0.48, 1.0),
-        hint: hsla(205. / 360., 0.55, 0.72, 1.0),
-    }
+/// The key next to `from` going `direction` (a unit step in key units, y down),
+/// for moving the selection with the keyboard.
+pub fn neighbor(layout: &PhysicalLayout, from: usize, direction: (f32, f32)) -> Option<usize> {
+    let a = layout.keys.get(from)?.center();
+    layout
+        .keys
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != from)
+        .filter_map(|(i, key)| {
+            let b = key.center();
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let along = dx * direction.0 + dy * direction.1;
+            let across = (dx * direction.1 - dy * direction.0).abs();
+            // Ahead, and not mostly off to one side; nearest first.
+            (along > 0.25 && across <= along * 1.5 + 0.6).then_some((i, along + across * 2.5))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }
 
 /// The rounded rectangle of a key, inset by `inset` key units, rotated, in pixels.
@@ -328,6 +371,10 @@ fn ellipsize(text: &str, mut fits: impl FnMut(&str) -> bool) -> String {
     "…".to_string()
 }
 
+fn shifted(points: Vec<Point<Pixels>>, dy: f32) -> Vec<Point<Pixels>> {
+    points.into_iter().map(|p| point(p.x, p.y + px(dy))).collect()
+}
+
 /// Paint all keys into `bounds`. Returns the transform that was used.
 pub fn paint_keyboard(
     bounds: Bounds<Pixels>,
@@ -336,52 +383,87 @@ pub fn paint_keyboard(
     cx: &mut App,
 ) -> KeyboardTransform {
     let t = KeyboardTransform::fit(bounds, paint.layout.bounds());
-    let colors = palette();
     let scale = t.scale();
-    let border_px = 1.5f32;
-    let ring_px = 2.5f32;
+    // How much of a cap's side shows below its face.
+    let side = (scale * 0.055).clamp(2.0, 5.0);
+    let lift = |i: usize| if paint.selected == Some(i) { -side * 0.6 } else { 0.0 };
 
-    for (i, key) in paint.layout.keys.iter().enumerate() {
-        let selected = paint.selected == Some(i);
-        let hovered = paint.hovered == Some(i);
-        let (border, body) = if selected {
-            (colors.border_selected, colors.key_selected)
-        } else if hovered {
-            (colors.border, colors.key_hover)
-        } else {
-            (colors.border, colors.key)
-        };
-        let dim = paint.dimmed.get(i).copied().unwrap_or(false);
-        let fade = |c: Hsla| if dim { c.opacity(0.3) } else { c };
-        let edge = if selected { ring_px } else { border_px };
-        fill_polygon(&key_outline(key, KEY_GAP, &t), fade(border), window);
-        fill_polygon(&key_outline(key, KEY_GAP + edge / scale, &t), fade(body), window);
+    // The glow under the selected key, first so its neighbours sit on it.
+    if let Some((i, key)) = paint.selected.and_then(|i| Some((i, paint.layout.keys.get(i)?))) {
+        for (grow, a) in [(9.0, 0.05), (6.0, 0.09), (3.5, 0.15)] {
+            let outline = key_outline(key, KEY_GAP - grow / scale, &t);
+            fill_polygon(&shifted(outline, lift(i)), alpha(theme::GREEN, a), window);
+        }
     }
 
     for (i, key) in paint.layout.keys.iter().enumerate() {
+        let selected = paint.selected == Some(i);
+        let marked = paint.marked.get(i).copied().unwrap_or(false);
+        let face = if selected {
+            color(0x2b3a36)
+        } else if paint.hovered == Some(i) {
+            color(0x2f344d)
+        } else {
+            color(theme::SURFACE)
+        };
+        let (rim, edge) = if selected {
+            (color(theme::GREEN), 2.0)
+        } else if marked {
+            (color(theme::AMBER), 2.0)
+        } else {
+            (color(theme::BORDER_STRONG), 1.0)
+        };
+        let dim = paint.dimmed.get(i).copied().unwrap_or(false);
+        let fade = |c: Hsla| if dim { c.opacity(0.3) } else { c };
+        let outline = |inset: f32, dy: f32| shifted(key_outline(key, inset, &t), dy);
+        fill_polygon(&outline(KEY_GAP, side + lift(i)), fade(color(0x0e0f16)), window);
+        fill_polygon(&outline(KEY_GAP, lift(i)), fade(rim), window);
+        fill_polygon(&outline(KEY_GAP + edge / scale, lift(i)), fade(face), window);
+    }
+
+    let bold = Font { weight: FontWeight::BOLD, ..paint.font.clone() };
+    for (i, key) in paint.layout.keys.iter().enumerate() {
         let Some(label) = paint.labels.get(i) else { continue };
         let center = t.to_px(key.center());
-        let max_width = ((key.w - 2.0 * KEY_GAP) * scale - 10.0).max(8.0);
-        let main_size = (scale * 0.25).clamp(9.0, 17.0);
-        let hint_size = (scale * 0.16).clamp(7.0, 11.0);
-        let color = if label.muted { colors.text_muted } else { colors.text };
-        let color = if paint.dimmed.get(i).copied().unwrap_or(false) { color.opacity(0.3) } else { color };
+        let center = (center.0, center.1 + lift(i));
+        let max_width = ((key.w - 2.0 * KEY_GAP) * scale - 8.0).max(8.0);
+        let main_size = (scale * 0.24).clamp(9.0, 17.0);
+        let hint_size = (scale * 0.155).clamp(7.0, 11.0);
+        let selected = paint.selected == Some(i);
+        let main_color = if selected {
+            color(0xc3f08a)
+        } else if label.muted {
+            color(theme::TEXT_DIM)
+        } else if paint.upper_layer && label.kind == KeyKind::Plain {
+            color(theme::CYAN)
+        } else {
+            color(theme::TEXT)
+        };
+        let hint_color = if selected {
+            color(theme::GREEN)
+        } else {
+            color(match label.kind {
+                KeyKind::Hold => theme::AMBER,
+                KeyKind::Layer => theme::PURPLE,
+                KeyKind::Plain | KeyKind::Other => theme::BLUE,
+            })
+        };
+        let dim = paint.dimmed.get(i).copied().unwrap_or(false);
+        let fade = |c: Hsla| if dim { c.opacity(0.3) } else { c };
         match &label.hint {
             Some(hint) => {
                 let hint_center = (center.0, center.1 - scale * 0.22);
                 paint_centered_text(
-                    hint, &paint.mono_font, hint_size, 6.0, max_width, colors.hint, hint_center,
-                    window, cx,
+                    hint, &paint.font, hint_size, 6.0, max_width, fade(hint_color), hint_center, window, cx,
                 );
-                let main_center = (center.0, center.1 + scale * 0.08);
+                let main_center = (center.0, center.1 + scale * 0.09);
                 paint_centered_text(
-                    &label.main, &paint.font, main_size * 0.9, 6.0, max_width, color, main_center,
-                    window, cx,
+                    &label.main, &bold, main_size * 0.95, 6.0, max_width, fade(main_color), main_center, window, cx,
                 );
             }
             None => {
                 paint_centered_text(
-                    &label.main, &paint.font, main_size, 6.0, max_width, color, center, window, cx,
+                    &label.main, &bold, main_size, 6.0, max_width, fade(main_color), center, window, cx,
                 );
             }
         }
@@ -393,10 +475,11 @@ pub fn paint_keyboard(
 mod tests {
     // Not `use super::*`: the GPUI glob re-exports a `test` attribute that
     // would shadow Rust's own `#[test]`.
-    use super::{CANVAS_PADDING, KeyLabel, KeyboardTransform, ellipsize, split_label};
+    use super::{CANVAS_PADDING, KeyKind, KeyLabel, KeyboardTransform, ellipsize, neighbor, split_label};
     use gpui_kit::{Bounds, point, px, size};
     use zmk_core::keycodes::KeycodeCatalog;
     use zmk_core::keymap::Binding;
+    use zmk_core::layout::PhysicalLayout;
 
     #[test]
     fn transform_round_trips_and_keeps_aspect() {
@@ -449,5 +532,36 @@ mod tests {
         assert_eq!(l("&bt BT_SEL 0"), "bt BT_SEL 0");
         assert_eq!(l("&trans"), "▽");
         assert_eq!(l("&none"), "");
+    }
+
+    #[test]
+    fn hold_taps_show_the_tap_with_the_hold_above() {
+        let catalog = KeycodeCatalog::bundled();
+        let l = |s: &str| KeyLabel::for_binding(Some(&Binding::parse(s).unwrap()), &catalog);
+        assert_eq!(l("&mt LSHFT F").text(), "SFT F");
+        assert_eq!(l("&mt LCTRL SEMI").text(), "CTL ;");
+        assert_eq!(l("&lt 1 SPACE").text(), "L1 SPACE");
+        assert_eq!(l("&sk LGUI").text(), "sk GUI");
+        assert_eq!(l("&mt LSHFT F").kind, KeyKind::Hold);
+        assert_eq!(l("&mo 1").kind, KeyKind::Layer);
+        assert_eq!(l("&kp A").kind, KeyKind::Plain);
+        assert_eq!(l("&bt BT_CLR").kind, KeyKind::Other);
+    }
+
+    #[test]
+    fn moving_the_selection_on_a_corne() {
+        let json = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/corne-layout.json"));
+        let layout = PhysicalLayout::from_json(json, None).unwrap();
+        let (left, right, up, down) = ((-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0));
+        assert_eq!(neighbor(&layout, 0, right), Some(1));
+        assert_eq!(neighbor(&layout, 1, left), Some(0));
+        assert_eq!(neighbor(&layout, 1, down), Some(13));
+        assert_eq!(neighbor(&layout, 13, up), Some(1));
+        // Across the gap between the halves.
+        assert_eq!(neighbor(&layout, 17, right), Some(18));
+        assert_eq!(neighbor(&layout, 0, left), None);
+        assert_eq!(neighbor(&layout, 0, up), None);
+        // Down from the bottom row reaches the thumbs.
+        assert!(neighbor(&layout, 28, down).is_some_and(|i| i >= 36));
     }
 }

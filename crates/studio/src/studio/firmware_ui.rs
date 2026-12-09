@@ -1,27 +1,22 @@
-//! The firmware parts of the main window: the top bar's status pill, the
-//! update sheet over the keyboard, the setup dialog, the inspector's
-//! Keyboard section and the History panel.
+//! The firmware parts of the main window: the status line's chip, the update
+//! screen, the setup dialog, the Keyboard pane and the History pane.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::progress::Progress;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use zmk_core::keymap::Keymap;
 use zmk_firmware::toolchain::Readiness;
 
-use super::{ACCENT, Studio, UndoEntry};
+use super::{Studio, UndoEntry};
 use crate::firmware::{Access, BuildState, FlashState, PillKind, SetupState, Wait, ago};
 use crate::illustration::{self, Scene};
 use crate::settings::Settings;
-
-const GOOD: Hsla = Hsla { h: 142. / 360., s: 0.69, l: 0.58, a: 1.0 };
-const AMBER: Hsla = Hsla { h: 38. / 360., s: 0.95, l: 0.58, a: 1.0 };
-const RED: Hsla = Hsla { h: 0., s: 0.84, l: 0.66, a: 1.0 };
+use crate::theme::{self, color};
+use crate::tui::{self, focused_pane, pane};
 
 /// The sheet's buttons.
 #[derive(Clone, Copy, PartialEq)]
@@ -46,27 +41,58 @@ struct SheetContent {
     offer_access: bool,
 }
 
-/// "Base: key 12 → &mt LCTRL ESC" for one changed key, "Edit 3 keys
-/// (Base, Raise)" for several: the commit message of a save.
+/// The commit message of a save: "Base: key 12 → &mt LCTRL ESC" for one
+/// changed key, "Edit 3 keys (Base, Raise)" for several, and added or renamed
+/// layers by name.
 pub fn change_summary(before: &str, after: &Keymap) -> String {
     let Ok(before) = Keymap::parse(before) else { return "Edit keymap".into() };
+    let mut parts = Vec::new();
+    for (i, layer) in after.layers().iter().enumerate() {
+        match before.layers().get(i) {
+            None => parts.push(format!("Add layer {}", layer.title())),
+            Some(old) if old.title() != layer.title() => {
+                parts.push(format!("Rename layer {} to {}", old.title(), layer.title()))
+            }
+            Some(_) => {}
+        }
+    }
     let mut changes = Vec::new();
-    for (li, layer) in after.layers().iter().enumerate() {
+    for (layer, old) in after.layers().iter().zip(before.layers()) {
         for (ki, binding) in layer.bindings.iter().enumerate() {
-            let old = before.layers().get(li).and_then(|l| l.bindings.get(ki)).map(|b| b.to_source());
-            if old.as_deref() != Some(binding.to_source().as_str()) {
+            let was = old.bindings.get(ki).map(|b| b.to_source());
+            if was.as_deref() != Some(binding.to_source().as_str()) {
                 changes.push((layer.title().to_string(), ki, binding.to_source()));
             }
         }
     }
     match changes.as_slice() {
-        [] => "Edit keymap".into(),
-        [(layer, key, binding)] => format!("{layer}: key {key} → {binding}"),
+        [] => {}
+        [(layer, key, binding)] => parts.push(format!("{layer}: key {key} → {binding}")),
         many => {
             let mut layers: Vec<&str> = many.iter().map(|c| c.0.as_str()).collect();
             layers.dedup();
-            format!("Edit {} keys ({})", many.len(), layers.join(", "))
+            parts.push(format!("Edit {} keys ({})", many.len(), layers.join(", ")));
         }
+    }
+    if parts.is_empty() { "Edit keymap".into() } else { parts.join("; ") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::change_summary;
+    use zmk_core::keymap::{Binding, Keymap};
+
+    #[test]
+    fn saves_say_what_changed() {
+        let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/corne.keymap"));
+        let mut km = Keymap::parse(source).unwrap();
+        assert_eq!(change_summary(source, &km), "Edit keymap");
+        km.set_binding(0, 12, &Binding::parse("&kp TAB").unwrap()).unwrap();
+        assert_eq!(change_summary(source, &km), "Base: key 12 → &kp TAB");
+        km.add_layer("Nav").unwrap();
+        assert_eq!(change_summary(source, &km), "Add layer Nav; Base: key 12 → &kp TAB");
+        km.rename_layer(2, "Symbols").unwrap();
+        assert!(change_summary(source, &km).starts_with("Rename layer Raise to Symbols; Add layer Nav"));
     }
 }
 
@@ -110,7 +136,14 @@ impl Studio {
             self.open_setup_dialog(true, window, cx);
             return;
         }
+        self.editor = None;
+        self.line = None;
+        self.capturing = false;
+        if let Some(tour) = &mut self.tour {
+            tour.sent = true;
+        }
         self.fw.request_flash(self.saved_source.clone(), self.saved_commit());
+        window.focus(&self.focus, cx);
         self.status = format!("Updating {}…", self.fw.half_label());
         cx.notify();
     }
@@ -140,7 +173,7 @@ impl Studio {
                     DialogFooter::new()
                         .child(Button::new("not-config-cancel").label("Cancel").on_click(move |_, window, cx| {
                             window.close_dialog(cx);
-                            cancel.update(cx, |this, cx| this.refocus_search(window, cx)).ok();
+                            cancel.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
                         }))
                         .child(Button::new("not-config-choose").primary().label("Choose Keyboard…").on_click(
                             move |_, window, cx| {
@@ -185,7 +218,7 @@ impl Studio {
                     DialogFooter::new()
                         .child(Button::new("setup-cancel").label("Not Now").on_click(move |_, window, cx| {
                             window.close_dialog(cx);
-                            cancel.update(cx, |this, cx| this.refocus_search(window, cx)).ok();
+                            cancel.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
                         }))
                         .child(
                             Button::new("setup-go")
@@ -196,12 +229,15 @@ impl Studio {
                                     go.update(cx, |this, cx| {
                                         let (source, commit) = (this.saved_source.clone(), this.saved_commit());
                                         if then_flash {
+                                            if let Some(tour) = &mut this.tour {
+                                                tour.sent = true;
+                                            }
                                             this.fw.request_flash(source, commit);
                                         } else {
                                             this.fw.setup_and_build(source, commit);
                                         }
                                         this.status = "Downloading the build tools…".into();
-                                        this.refocus_search(window, cx);
+                                        this.focus_editor(window, cx);
                                         cx.notify();
                                     })
                                     .ok();
@@ -228,50 +264,49 @@ impl Studio {
     }
 
     pub(super) fn render_firmware_pill(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let (kind, text) = self.fw.pill(&self.saved_source, self.dirty());
+        let dot = match kind {
+            PillKind::Off => theme::TEXT_DIM,
+            PillKind::Stale | PillKind::Busy => theme::AMBER,
+            PillKind::Waiting | PillKind::Ready => theme::BLUE,
+            PillKind::Good => theme::GREEN,
+            PillKind::Error => theme::RED,
+        };
         let marker = match kind {
-            PillKind::Busy => Spinner::new().xsmall().color(ACCENT).into_any_element(),
-            other => {
-                let color = match other {
-                    PillKind::Off => theme.muted_foreground,
-                    PillKind::Stale => AMBER,
-                    PillKind::Waiting | PillKind::Ready => ACCENT,
-                    PillKind::Good => GOOD,
-                    PillKind::Error => RED,
-                    PillKind::Busy => ACCENT,
-                };
-                div().size(px(8.)).rounded_full().bg(color).into_any_element()
-            }
+            PillKind::Busy => Spinner::new().xsmall().color(color(dot)).into_any_element(),
+            _ => div().flex_none().size(px(7.)).rounded_full().bg(color(dot)).into_any_element(),
         };
         let clickable = matches!(kind, PillKind::Error) || (kind == PillKind::Off && !self.fw.busy());
         h_flex()
             .id("firmware-pill")
-            .h(px(28.))
-            .px_3()
-            .gap_2()
+            .flex_shrink_1()
+            .min_w_0()
+            .h(px(22.))
+            .px(px(10.))
+            .gap(px(8.))
             .items_center()
-            .rounded(px(14.))
+            .rounded(px(11.))
             .border_1()
-            .border_color(theme.border)
-            .bg(theme.secondary)
+            .border_color(color(theme::BORDER))
+            .bg(color(theme::BG))
             .text_xs()
-            .text_color(theme.foreground)
             .child(marker)
-            .child(text)
+            .child(div().min_w_0().truncate().child(text))
             .when(clickable, |d| {
-                d.cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
-                    let details = match (&this.fw.setup, &this.fw.build) {
-                        (SetupState::Failed(e), _) => Some(("Setup failed", e.clone())),
-                        (_, BuildState::Failed(e)) => Some(("Build failed", e.clone())),
-                        _ => None,
-                    };
-                    match details {
-                        Some((title, e)) => this.open_error_dialog(title, e, window, cx),
-                        None if this.fw.unavailable.is_some() => this.open_not_a_config_dialog(window, cx),
-                        None => this.open_setup_dialog(false, window, cx),
-                    }
-                }))
+                d.cursor_pointer().hover(|s| s.bg(color(theme::BG_HIGHLIGHT))).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let details = match (&this.fw.setup, &this.fw.build) {
+                            (SetupState::Failed(e), _) => Some(("Setup failed", e.clone())),
+                            (_, BuildState::Failed(e)) => Some(("Build failed", e.clone())),
+                            _ => None,
+                        };
+                        match details {
+                            Some((title, e)) => this.open_error_dialog(title, e, window, cx),
+                            None if this.fw.unavailable.is_some() => this.open_not_a_config_dialog(window, cx),
+                            None => this.open_setup_dialog(false, window, cx),
+                        }
+                    },
+                ))
             })
             .into_any_element()
     }
@@ -296,7 +331,7 @@ impl Studio {
                 return;
             }
         }
-        self.refocus_search(window, cx);
+        self.focus_editor(window, cx);
         cx.notify();
     }
 
@@ -411,6 +446,10 @@ impl Studio {
     /// Esc its Cancel/Close. Nothing reaches the editor behind it (typing
     /// on the freshly updated keyboard must not edit the keymap).
     pub(super) fn sheet_keystroke(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if key == "m" {
+            self.open_manual(cx);
+            return;
+        }
         let actions = self.sheet_content().actions;
         let action = match key {
             "enter" => actions.first().map(|a| a.0),
@@ -425,16 +464,15 @@ impl Studio {
         }
     }
 
-    /// The update card, from Update Keyboard to done: a drawing of the half
-    /// being updated, showing what is happening or the one thing to do, then
-    /// a title, one sentence and at most one main button. Over the window,
-    /// which dims behind it.
-    pub(super) fn render_update_sheet(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The update screen, from Update Keyboard to done: where it is (left),
+    /// a drawing of the half being updated showing what is happening or the
+    /// one thing to do, then a title, one sentence and at most one main
+    /// button, and the log. Over everything but the status line, so the
+    /// window can still be moved and closed.
+    pub(super) fn render_update_screen(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.fw.flow {
             return None;
         }
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
         let SheetContent { scene, title, body, actions, progress, note, offer_access } = self.sheet_content();
         let access_row = match (&self.fw.access, offer_access) {
             (Access::Missing, true) => Some(
@@ -443,15 +481,15 @@ impl Studio {
                     .gap_3()
                     .items_center()
                     .p_3()
-                    .rounded(px(10.))
-                    .bg(theme.secondary)
-                    .child(Icon::new(Lucide::Usb).small().text_color(ACCENT))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(color(theme::BORDER))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .child(div().text_sm().child("Skip the reset button next time"))
-                            .child(div().text_xs().text_color(muted).child(
+                            .child(div().text_xs().text_color(color(theme::TEXT_DIM)).child(
                                 "Let Keymap Studio restart the keyboard over USB. Asks for your password once.",
                             )),
                     )
@@ -471,7 +509,7 @@ impl Studio {
                     .gap_2()
                     .items_center()
                     .text_sm()
-                    .text_color(muted)
+                    .text_color(color(theme::TEXT_DIM))
                     .child(Spinner::new().xsmall())
                     .child("Waiting for your password…")
                     .into_any_element(),
@@ -479,141 +517,198 @@ impl Studio {
             (Access::Failed(e), true) => Some(
                 div()
                     .text_xs()
-                    .text_color(muted)
+                    .text_color(color(theme::TEXT_DIM))
                     .text_center()
                     .child(format!("Automatic restarts are off ({e}). The reset button always works."))
                     .into_any_element(),
             ),
             _ => None,
         };
-        // The journey: Prepare → Restart → Install, with where we are.
+        // The journey, with where we are.
         let stage = match scene {
             Scene::Download | Scene::Preparing(_) => 0,
-            Scene::Connect | Scene::Restarting | Scene::PressReset => 1,
-            Scene::Installing => 2,
-            Scene::Done => 3,
+            Scene::Connect => 1,
+            Scene::Restarting | Scene::PressReset => 2,
+            Scene::Installing => 3,
+            Scene::Done => 4,
             Scene::Failed => match (&self.fw.setup, &self.fw.build) {
                 (SetupState::Failed(_), _) | (_, BuildState::Failed(_)) => 0,
-                _ => 2,
+                _ => 3,
             },
         };
         let failed = scene == Scene::Failed;
-        let steps = ["Prepare", "Restart", "Install"].into_iter().enumerate().map(|(i, label)| {
-            let (dot, text) = if i < stage {
-                (GOOD, theme.foreground)
-            } else if i == stage && failed {
-                (RED, theme.foreground)
-            } else if i == stage {
-                (ACCENT, theme.foreground)
-            } else {
-                (theme.border, muted)
-            };
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(div().size(px(8.)).rounded_full().bg(dot))
-                .child(div().text_xs().text_color(text).child(label))
-        });
+        let steps = ["Prepare the update", "Plug it in", "Restart it", "Install", "Done"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let (mark, mark_color) = if i < stage || scene == Scene::Done {
+                    ("✓", theme::GREEN)
+                } else if i == stage && failed {
+                    ("✗", theme::RED)
+                } else if i == stage {
+                    ("▸", theme::PURPLE)
+                } else {
+                    ("○", theme::TEXT_DIM)
+                };
+                h_flex()
+                    .w_full()
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(4.))
+                    .text_sm()
+                    .when(i == stage, |d| d.bg(color(theme::BG_HIGHLIGHT)))
+                    .when(i > stage, |d| d.text_color(color(theme::TEXT_DIM)))
+                    .child(div().w(px(14.)).flex_none().text_color(color(mark_color)).child(mark))
+                    .child(label)
+            });
         let mut buttons = actions.into_iter();
         let main = buttons.next();
         let rest: Vec<_> = buttons.collect();
         let button = |action: SheetAction, label: &str, primary: bool| {
             Button::new(SharedString::from(format!("sheet-{label}")))
                 .label(label.to_string())
-                .when(primary, |b| b.primary().w_full())
+                .when(primary, |b| b.primary())
                 .when(!primary, |b| b.ghost())
                 .on_click(cx.listener(move |this, _, window, cx| this.sheet_action(action, window, cx)))
         };
-        let art = self.art.clone();
-        let card = v_flex()
+        // Copying the file by hand works whenever there is a file.
+        let by_hand = matches!(self.fw.build, BuildState::Done { .. }) && scene != Scene::Done;
+        let content = v_flex()
             .id("update-sheet")
-            .w(px(520.))
-            .px_7()
-            .pt_6()
-            .pb_5()
-            .gap_3()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
             .items_center()
-            .rounded(px(22.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
-            .shadow_lg()
-            .child(illustration::illustration(art, scene, 456., 270.))
-            .child(h_flex().gap_5().pb_1().children(steps))
-            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_center().child(title))
-            .child(div().text_sm().text_color(muted).text_center().child(body))
+            .px(px(24.))
+            .py(px(18.))
+            .gap(px(12.))
+            .child(div().flex_none().child(illustration::illustration(self.art.clone(), scene, 456., 240.)))
+            .child(div().text_xl().font_weight(FontWeight::BOLD).text_center().child(title))
+            .child(div().max_w(px(560.)).text_sm().text_color(color(theme::TEXT_SOFT)).text_center().child(body))
             .when_some(progress, |d, pct| {
-                d.child(div().w_full().px_8().child(Progress::new("update-progress").value(pct)))
+                d.child(
+                    h_flex()
+                        .w(px(420.))
+                        .gap(px(10.))
+                        .items_center()
+                        .child(tui::bar(pct / 100.0))
+                        .child(div().flex_none().text_sm().text_color(color(theme::AMBER)).child(format!("{pct:.0}%"))),
+                )
             })
-            .when_some(note, |d, n| d.child(div().text_xs().text_color(muted).text_center().child(n)))
-            .children(access_row)
+            .when_some(note, |d, n| {
+                d.child(div().max_w(px(560.)).text_xs().text_color(color(theme::TEXT_DIM)).text_center().child(n))
+            })
+            .when_some(access_row, |d, row| d.child(div().w(px(520.)).child(row)))
             .child(
-                v_flex()
-                    .w_full()
-                    .pt_2()
-                    .gap_1()
-                    .items_center()
+                h_flex()
+                    .gap(px(10.))
+                    .pt(px(4.))
                     .when_some(main, |d, (action, label, primary)| d.child(button(action, label, primary)))
                     .children(rest.into_iter().map(|(a, l, p)| button(a, l, p))),
-            );
+            )
+            .when(by_hand, |d| {
+                d.child(
+                    div()
+                        .max_w(px(560.))
+                        .pt(px(6.))
+                        .text_xs()
+                        .text_center()
+                        .text_color(color(theme::TEXT_DIM))
+                        .child(
+                            "No luck with the reset button? Press m to open the folder with the firmware \
+                             file, and drag it onto the keyboard's drive yourself.",
+                        ),
+                )
+            });
+        let log = self.log.iter().rev().take(5).rev().map(|(time, text)| {
+            h_flex()
+                .flex_none()
+                .gap(px(10.))
+                .text_xs()
+                .line_height(px(20.))
+                .child(div().flex_none().text_color(color(theme::TEXT_DIM)).child(time.clone()))
+                .child(div().flex_1().min_w_0().truncate().child(text.clone()))
+        });
         Some(
-            div()
-                .id("update-backdrop")
+            h_flex()
+                .id("update-screen")
                 .absolute()
                 .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(hsla(0., 0., 0., 0.55))
-                // The window behind is not clickable while the card is up.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(card)
+                .items_stretch()
+                .gap(px(10.))
+                .p(px(10.))
+                .pt(px(14.))
+                .bg(color(theme::BG))
+                // The window behind is not clickable while this is up.
+                .occlude()
+                .child(
+                    pane("Steps", theme::PURPLE, v_flex().w_full().pt(px(14.)).px(px(6.)).gap(px(2.)).children(steps))
+                        .w(px(250.))
+                        .flex_none()
+                        .h_full(),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .gap(px(14.))
+                        .child(
+                            focused_pane(format!("Update {}", self.fw.half_label()), theme::PURPLE, content)
+                                .flex_1()
+                                .min_h_0(),
+                        )
+                        .child(
+                            pane(
+                                "Log",
+                                theme::TEXT_DIM,
+                                v_flex().flex_1().min_h_0().overflow_hidden().justify_end().px(px(14.)).py(px(8.)).children(log),
+                            )
+                            .flex_basis(px(132.))
+                            .flex_shrink_1()
+                            .min_h_0(),
+                        ),
+                )
                 .into_any_element(),
         )
     }
 
-    /// The Firmware section at the bottom of the inspector.
+    /// What the Keyboard pane holds.
     pub(super) fn render_firmware_section(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
         let row = |label: &'static str, value: String| {
             h_flex()
-                .gap_3()
-                .justify_between()
+                .gap(px(8.))
                 .text_xs()
-                .child(div().flex_none().text_color(muted).child(label))
-                .child(div().min_w_0().truncate().child(value))
+                .child(div().w(px(72.)).flex_none().text_color(color(theme::TEXT_DIM)).child(label))
+                .child(div().flex_1().min_w_0().truncate().child(value))
         };
-        let mut section = v_flex()
-            .gap_2()
-            .pt_3()
-            .border_t_1()
-            .border_color(theme.border)
-            .child(div().text_xs().text_color(muted).child("KEYBOARD"));
+        let mut section = v_flex().w_full().pt(px(14.)).pb(px(10.)).px(px(12.)).gap(px(5.));
         let Some(repo) = &self.fw.repo else {
             return section
-                .child(div().text_xs().text_color(muted).child(self.fw.unavailable.clone().unwrap_or_default()))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(color(theme::TEXT_DIM))
+                        .child(self.fw.unavailable.clone().unwrap_or_default()),
+                )
                 .into_any_element();
         };
-        let target = self
-            .fw
-            .target
-            .as_ref()
-            .map(|t| format!("{} · {}", t.name(), t.board))
-            .unwrap_or_else(|| "none".into());
+        let target = self.fw.target.as_ref().map(|t| t.name().to_string()).unwrap_or_else(|| "none".into());
         let on_kb = match &self.fw.on_keyboard {
             Some(f) => format!("{} · {}", f.commit.clone().unwrap_or_else(|| "uncommitted".into()), ago(f.at)),
-            None => "not updated from here yet".into(),
+            None => "not from here yet".into(),
         };
         section = section
-            .child(row("Config", tilde(&repo.root)))
-            .child(row("Firmware", target))
-            .child(row("On keyboard", on_kb))
+            .child(row("config", tilde(&repo.root)))
+            .child(row("firmware", target))
+            .child(row("on it", on_kb))
             .child(
                 Checkbox::new("auto-build")
                     .small()
                     .checked(self.fw.auto_build)
-                    .label("Prepare the update in the background after saving")
+                    .label("Prepare after saving")
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.fw.auto_build = *checked;
                         Settings::update(|s| s.auto_build = *checked);
@@ -625,7 +720,7 @@ impl Studio {
                 Checkbox::new("auto-commit")
                     .small()
                     .checked(self.fw.auto_commit)
-                    .label("Keep every save in History (a local git commit)")
+                    .label("Keep saves in History")
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.fw.auto_commit = *checked;
                         Settings::update(|s| s.auto_commit = *checked);
@@ -642,7 +737,7 @@ impl Studio {
             self.history_selected = 0;
             self.reload_history();
         } else {
-            self.refocus_search(window, cx);
+            self.focus_editor(window, cx);
         }
         cx.notify();
     }
@@ -682,7 +777,8 @@ impl Studio {
                     if self.layer >= self.keymap.layers().len() {
                         self.layer = 0;
                     }
-                    self.sync_raw(window, cx);
+                    self.editor = None;
+                    self.focus_editor(window, cx);
                 }
                 self.status = format!("Restored {} (\"{}\"): save to keep it", commit.short, commit.subject);
                 cx.notify();
@@ -697,9 +793,6 @@ impl Studio {
     }
 
     pub(super) fn render_history(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let mono = theme.mono_font_family.clone();
         let on_kb = self.fw.on_keyboard.as_ref().and_then(|f| f.commit.clone());
         let built = match &self.fw.build {
             BuildState::Done { commit, .. } => commit.clone(),
@@ -707,33 +800,40 @@ impl Studio {
         };
         let rows = self.history.iter().enumerate().map(|(ix, c)| {
             let selected = ix == self.history_selected;
-            let badge = |text: &'static str, color: Hsla| {
-                div().px_2().rounded(px(8.)).bg(color.opacity(0.2)).text_color(color).child(text)
+            let badge = |text: &'static str, badge_color: u32| {
+                div()
+                    .px_2()
+                    .rounded(px(8.))
+                    .bg(theme::alpha(badge_color, 0.18))
+                    .text_color(color(badge_color))
+                    .child(text)
             };
             v_flex()
                 .id(("history", ix))
                 .w_full()
-                .gap_1()
-                .px_3()
-                .py_2()
-                .rounded(px(6.))
-                .border_1()
+                .flex_none()
+                .gap(px(2.))
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(4.))
                 .cursor_pointer()
-                .when(selected, |d| d.border_color(ACCENT).bg(ACCENT.opacity(0.12)))
-                .when(!selected, |d| d.border_color(theme.border).hover(|s| s.bg(theme.secondary)))
+                .when(selected, |d| d.bg(color(theme::BG_HIGHLIGHT)))
+                .when(!selected, |d| d.hover(|s| s.bg(color(theme::SURFACE))))
                 .child(
                     h_flex()
                         .gap_2()
                         .child(div().flex_1().min_w_0().truncate().text_sm().child(c.subject.clone()))
-                        .child(div().flex_none().text_xs().text_color(muted).child(ago(c.time))),
+                        .child(div().flex_none().text_xs().text_color(color(theme::TEXT_DIM)).child(ago(c.time))),
                 )
                 .child(
                     h_flex()
                         .gap_2()
                         .text_xs()
-                        .child(div().font_family(mono.clone()).text_color(muted).child(c.short.clone()))
-                        .when(on_kb.as_deref() == Some(c.short.as_str()), |d| d.child(badge("On keyboard", GOOD)))
-                        .when(built.as_deref() == Some(c.short.as_str()), |d| d.child(badge("Built", ACCENT))),
+                        .child(div().text_color(color(theme::TEXT_DIM)).child(c.short.clone()))
+                        .when(on_kb.as_deref() == Some(c.short.as_str()), |d| {
+                            d.child(badge("on keyboard", theme::GREEN))
+                        })
+                        .when(built.as_deref() == Some(c.short.as_str()), |d| d.child(badge("built", theme::BLUE))),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.history_selected = ix;
@@ -742,62 +842,63 @@ impl Studio {
                 }))
         });
         let diff = self.history_diff.iter().take(12).map(|line| {
-            let (bg, fg) = if line.starts_with('-') { (RED, RED) } else { (GOOD, GOOD) };
+            let tone = if line.starts_with('-') { theme::RED } else { theme::GREEN };
             div()
                 .px_2()
-                .bg(bg.opacity(0.12))
-                .text_color(fg)
-                .font_family(mono.clone())
+                .bg(theme::alpha(tone, 0.12))
+                .text_color(color(tone))
                 .text_xs()
                 .truncate()
                 .child(line.clone())
         });
         let has_selection = !self.history.is_empty();
-        v_flex()
-            .w(px(super::INSPECTOR_WIDTH))
-            .flex_none()
-            .h_full()
-            .p_4()
-            .gap_3()
-            .border_l_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
+        let body = v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .pt(px(14.))
+            .pb(px(10.))
+            .px(px(8.))
+            .gap(px(8.))
             .child(
                 h_flex()
-                    .items_center()
-                    .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("History"))
+                    .items_start()
+                    .gap_2()
+                    .px(px(4.))
+                    .child(div().flex_1().min_w_0().text_xs().text_color(color(theme::TEXT_DIM)).child(
+                        if self.fw.git {
+                            "Every save, kept on this computer. Nothing is pushed."
+                        } else {
+                            "The keymap is not in a git repository, so there is no history."
+                        },
+                    ))
                     .child(
                         Button::new("history-close")
-                            .small()
+                            .xsmall()
+                            .ghost()
                             .icon(IconName::Close)
                             .tooltip("Close (Ctrl+H)")
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_history(window, cx))),
                     ),
             )
-            .child(div().text_xs().text_color(muted).child(if self.fw.git {
-                "Every save is a commit in your config repo, on this computer. Nothing is pushed."
-            } else {
-                "The keymap is not in a git repository, so there is no history."
-            }))
             .child(
                 v_flex()
                     .id("history-list")
                     .flex_1()
                     .min_h_0()
-                    .gap_1()
+                    .gap(px(1.))
                     .overflow_y_scroll()
                     .children(rows),
             )
             .when(has_selection, |d| {
                 d.child(
                     v_flex()
-                        .gap_2()
-                        .p_3()
-                        .rounded(px(8.))
+                        .flex_none()
+                        .gap(px(6.))
+                        .p(px(8.))
+                        .rounded(px(6.))
                         .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.background)
-                        .child(div().text_xs().text_color(muted).child("CHANGE"))
+                        .border_color(color(theme::BORDER))
                         .child(v_flex().children(diff))
                         .child(
                             h_flex()
@@ -828,7 +929,7 @@ impl Studio {
                                 ),
                         ),
                 )
-            })
-            .into_any_element()
+            });
+        pane("History", theme::PURPLE, body).w(px(330.)).flex_none().h_full().min_h_0().into_any_element()
     }
 }

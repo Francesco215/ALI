@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use zmk_firmware::config::{ConfigRepo, Target};
@@ -22,6 +22,23 @@ use crate::settings::Settings;
 /// How long to wait for the bootloader drive after asking the keyboard to
 /// restart, before asking for the reset button instead.
 const RESTART_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Held while the build tools download. Every download writes into the same
+/// folder and the script has no lock of its own, so a second one (from the
+/// setup stepped back and forth, or another keyboard) waits for the first.
+static DOWNLOADING: Mutex<()> = Mutex::new(());
+
+/// Take [`DOWNLOADING`], saying so first when that means waiting.
+fn one_download_at_a_time(lock: &Mutex<()>, waiting: impl FnOnce()) -> std::sync::MutexGuard<'_, ()> {
+    match lock.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            waiting();
+            lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BuildState {
@@ -336,6 +353,9 @@ impl Firmware {
         let toolchain = self.toolchain.clone();
         self.setup = SetupState::Running("Starting".into());
         self.spawn(String::new(), None, move |shared, _| {
+            let _one = one_download_at_a_time(&DOWNLOADING, || {
+                shared.lock().unwrap().step = Some("Waiting for the download already running".into());
+            });
             let out = toolchain.setup(&repo, &mut |e| {
                 if let Event::Step(s) = e {
                     shared.lock().unwrap().step = Some(s);
@@ -808,6 +828,24 @@ pub fn build_error_summary(output: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_download_waits_for_the_first() {
+        let lock = std::sync::Arc::new(Mutex::new(()));
+        let first = one_download_at_a_time(&lock, || panic!("nothing to wait for"));
+        let (said, heard) = std::sync::mpsc::channel();
+        let second = {
+            let lock = lock.clone();
+            std::thread::spawn(move || {
+                drop(one_download_at_a_time(&lock, || said.send(()).unwrap()));
+            })
+        };
+        // It says it is waiting, and only finishes once the first lets go.
+        heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!second.is_finished());
+        drop(first);
+        second.join().unwrap();
+    }
 
     #[test]
     fn plain_build_errors() {

@@ -1,0 +1,176 @@
+//! The pieces every screen is built from: titled panes, the mode badge of the
+//! status line, and the key hints along the bottom.
+
+use gpui_kit::component::h_flex;
+use gpui_kit::*;
+
+use crate::theme::{self, color};
+
+/// Height of the status line (the window's title bar).
+pub const STATUS_HEIGHT: f32 = 34.0;
+/// Height of the hint bar and the command line.
+pub const HINT_HEIGHT: f32 = 30.0;
+
+/// What the keys do right now, shown top left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Edit,
+    Command,
+    Find,
+    Capture,
+    Flash,
+    Setup,
+    Welcome,
+}
+
+impl Mode {
+    /// "NORMAL"; lower-cased, it is the `mode` of `--debug-state`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Normal => "NORMAL",
+            Mode::Edit => "EDIT",
+            Mode::Command => "COMMAND",
+            Mode::Find => "FIND",
+            Mode::Capture => "PRESS A KEY",
+            Mode::Flash => "FLASH",
+            Mode::Setup => "SETUP",
+            Mode::Welcome => "OPEN",
+        }
+    }
+
+    pub fn color(self) -> u32 {
+        match self {
+            Mode::Normal => theme::BLUE,
+            Mode::Edit => theme::GREEN,
+            Mode::Command | Mode::Capture => theme::AMBER,
+            Mode::Flash => theme::PURPLE,
+            Mode::Find | Mode::Setup | Mode::Welcome => theme::CYAN,
+        }
+    }
+}
+
+/// A bordered box with its title set into the top border. Size the returned
+/// element; `body` fills the box.
+pub fn pane(title: impl Into<SharedString>, accent: u32, body: impl IntoElement) -> Div {
+    bordered(title.into(), accent, theme::BORDER, body)
+}
+
+/// A [`pane`] whose border has the accent colour too: the one that has the keys.
+pub fn focused_pane(title: impl Into<SharedString>, accent: u32, body: impl IntoElement) -> Div {
+    bordered(title.into(), accent, accent, body)
+}
+
+fn bordered(title: SharedString, accent: u32, border: u32, body: impl IntoElement) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_auto()
+                .min_h_0()
+                .w_full()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(color(border))
+                .child(body),
+        )
+        // After the box: GPUI draws a border over what is inside it.
+        .child(
+            div()
+                .absolute()
+                .top(px(-9.))
+                .left(px(10.))
+                .px(px(6.))
+                .line_height(px(18.))
+                .bg(color(theme::BG))
+                .text_color(color(accent))
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .whitespace_nowrap()
+                .child(title),
+        )
+}
+
+pub fn mode_badge(mode: Mode) -> Div {
+    div()
+        .flex_none()
+        .h_full()
+        .flex()
+        .items_center()
+        .px(px(14.))
+        .bg(color(mode.color()))
+        .text_color(color(theme::BG_DARK))
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .child(mode.label())
+}
+
+/// A piece of the status line.
+pub fn segment(text: impl Into<SharedString>, text_color: u32) -> Div {
+    div()
+        .flex_none()
+        .h_full()
+        .flex()
+        .items_center()
+        .px(px(12.))
+        .text_xs()
+        .text_color(color(text_color))
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+/// "enter edit": a key and what it does.
+pub fn hint(key: impl Into<SharedString>, label: impl Into<SharedString>) -> Div {
+    h_flex()
+        .flex_none()
+        .gap(px(6.))
+        .text_xs()
+        .whitespace_nowrap()
+        .child(div().text_color(color(theme::BLUE)).child(key.into()))
+        .child(div().text_color(color(theme::TEXT_DIM)).child(label.into()))
+}
+
+/// A hint that can also be clicked.
+pub fn hint_button(id: &'static str, key: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+    hint(key, label)
+        .id(id)
+        .px(px(6.))
+        .py(px(2.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(|s| s.bg(color(theme::BG_HIGHLIGHT)))
+}
+
+/// The bar the hints sit in.
+pub fn hint_bar() -> Div {
+    h_flex()
+        .flex_none()
+        .h(px(HINT_HEIGHT))
+        .w_full()
+        .px(px(8.))
+        .gap(px(10.))
+        .items_center()
+        .overflow_hidden()
+        .bg(color(theme::BG_DARK))
+}
+
+/// A label and its value, as in a key's details.
+pub fn row(label: impl Into<SharedString>, value: impl Into<SharedString>, value_color: u32) -> Div {
+    h_flex()
+        .w_full()
+        .gap(px(10.))
+        .text_sm()
+        .child(div().flex_none().w(px(92.)).text_color(color(theme::TEXT_DIM)).child(label.into()))
+        .child(div().flex_1().min_w_0().truncate().text_color(color(value_color)).child(value.into()))
+}
+
+/// A progress bar, `fraction` of it filled.
+pub fn bar(fraction: f32) -> Div {
+    div().w_full().h(px(10.)).rounded(px(5.)).bg(color(theme::SURFACE)).child(
+        div().h_full().rounded(px(5.)).bg(color(theme::AMBER)).w(relative(fraction.clamp(0.0, 1.0))),
+    )
+}
