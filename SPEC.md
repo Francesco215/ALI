@@ -20,7 +20,7 @@ Layout of the workspace:
 | `crates/zmk-firmware` | Pure Rust, no UI: local firmware builds, UF2 flashing, restarting the keyboard over USB, git history (and the `zmk-fw` CLI). |
 | `crates/zmk-firmware/module/` | A Zephyr module added to every local build: restart into the bootloader on a USB serial signal (see below). |
 | `crates/studio` | The GPUI Kit app (`zmk-keymap-studio` binary). |
-| `crates/studio/src/agent/` | The assistant pane: Claude Code or Codex in a built-in terminal (see below). |
+| `crates/studio/src/agent/` | Assistant setup and the local MCP server (see below). |
 | `scripts/zmk-setup.sh` | Installs the build environment (built into the binary; the app and `zmk-fw setup` run it). |
 | `data/` | `corne-layout.json` (QMK-style info.json), `zmk-keycodes.json` and `zmk-behaviors.json` (ZMK, MIT, see `data/LICENSE-ZMK`), `keymap-drawer/` (keyboard-to-layout table and layouts from keymap-drawer, MIT, rebuilt by `scripts/vendor-keymap-drawer.py`), `fonts/` (JetBrains Mono, OFL, built into the binary). |
 | `fixtures/corne.keymap` | A copy of a real hand-written Corne keymap. Never edit it in place: tests copy it. |
@@ -424,28 +424,27 @@ download page) | {"name": "plug" | "keymap" | "shape" | "gallery" | "tools"}
 The first-launch splash reports `{"screen": "splash", "window": ...}`.
 `scripts/xharness.py start -` starts the app without a keymap.
 
-## The assistant pane
+## Assistant connections
 
-Ctrl+Shift+A (or **Assistant** in the top bar) opens a terminal under the
-editor that runs the user's own `claude` or `codex`, with their sign-in and
-their approval settings: the app holds no API key and passes no flag that
-skips approvals. Programs are looked for on `PATH`, `~/.local/bin` and
-`~/.npm-global/bin`; `$ZMK_STUDIO_CLAUDE` / `$ZMK_STUDIO_CODEX` override.
+**Assistant**, Ctrl+Shift+A, or `:assistant` shows one `mcp add` command with a
+**Copy** button. The user can paste it into their assistant or prefix it with the
+assistant’s CLI name where supported. The command includes the path to the
+current ALI executable (the outer AppImage when installed) and the editor socket.
 
-- **Change my keyboard** runs in the zmk-config repo and is told which keymap
-  is open.
-- **Fix or improve this app** runs in the source checkout the binary was built
-  from (hidden when there is none). **Restart app** starts the rebuilt binary;
-  **Continue last … chat** reopens the agent's most recent
-  conversation in that folder (its own `--continue` / `resume --last`).
-- **The keymap changing on disk** (by the agent or anything else) is picked up
-  within half a second, committed and built like a save, and can be undone.
-  With unsaved edits, or when the new file can't be parsed, a banner asks what
-  to keep, and Save never writes over a change it has not shown.
-- While the terminal has focus it gets every key except Ctrl+Shift+A;
-  Ctrl+Shift+C / Ctrl+Shift+V copy and paste. Not supported: input methods and
-  dead keys. Closing the pane returns keyboard input to the current editor,
-  chooser, or setup page.
+The assistant starts `zmk-keymap-studio --mcp <socket>` as its stdio server. The
+server forwards tool calls to the running editor over a socket in a private
+directory. One ALI instance owns that connection at a time. The tools work on
+the keyboard currently open in ALI:
 
-`agent/term.rs` is the terminal session (`alacritty_terminal`) and the key
-encoding; `agent/view.rs` paints it.
+- `read_keymap` returns the physical layout, layers, bindings, and revision,
+  including any unsaved edits. Layer and key indices start at zero.
+- `preview_keymap_changes` validates a batch of binding edits against that
+  revision and returns the previous and proposed bindings.
+- `apply_keymap_changes` puts a validated batch into the editor as a single
+  undoable edit. The revision prevents a stale request from applying after the
+  keyboard or keymap changes. The user reviews the edit and saves it through the
+  usual editor path, which preserves formatting and handles external changes.
+
+Direct edits made on disk are picked up by the existing file watcher. If the
+editor has unsaved changes or the new file cannot be parsed, a banner asks the
+user what to keep.

@@ -62,9 +62,10 @@ catalog covering about 170 ZMK keyboards. When a known layout is missing locally
 it requests the board name from QMK and caches the result. Editing works offline.
 [How layouts are chosen](SPEC.md#which-layout-a-keyboard-is-drawn-with)
 
-**An assistant in the editor.** Press `Ctrl+Shift+A` to open your installed Claude
-Code or Codex with your existing sign-in and approval settings. You can ask it to
-change the current keymap or work on the editor itself.
+**Use your own assistant.** Press `Ctrl+Shift+A` or type `:assistant` to copy
+ALI’s MCP setup command. Paste it into your assistant, or prefix it with your
+assistant’s CLI name if it supports `mcp add`. Keep ALI open while using the tools.
+Review and save the proposed edits in ALI.
 
 ALI is written in Rust with GPUI Kit. [Design and implementation](SPEC.md)
 
