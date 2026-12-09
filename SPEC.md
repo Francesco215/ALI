@@ -26,6 +26,33 @@ Layout of the workspace:
 | `fixtures/corne.keymap` | A copy of a real hand-written Corne keymap. Never edit it in place: tests copy it. |
 | `docs/gpui-kit-skill/` | GPUI Kit's own API guide (Apache-2.0 / CC BY 4.0). Read it before writing UI code. |
 
+## Linux distribution
+
+The native amd64 package for Ubuntu and Debian installs the ALI launcher and
+its violet wing icons in the system applications menu. The package manager
+handles installation, removal, and upgrades to newer downloaded packages.
+
+The Linux installer downloads the x86_64 AppImage from the latest public release,
+verifies its SHA-256 checksum, and adds a desktop launcher with the violet wing
+icon and an `ali` command under `~/.local/bin`. The managed copy lives in
+`$XDG_DATA_HOME/ali` (normally `~/.local/share/ali`). The installed launcher
+points directly to its icon file, and the app embeds the same artwork for X11
+window icons.
+
+The managed app checks on launch or on `:update-app`. It downloads in the
+background and replaces the executable only after verification. The open session
+continues until the user closes it. A portable copy can be updated by hand or
+through Gear Lever. `:update` continues to install firmware on the keyboard.
+
+`scripts/package-appimage.sh` writes the AppImage, SHA-256 checksum and zsync
+metadata to `target/dist/`. Run `scripts/install.sh --local` to install that
+AppImage from the checkout. `scripts/package-deb.sh` writes `ALI-amd64.deb`
+to the same folder and accepts a package version, defaulting to the studio
+crate version. The Linux release workflow builds both packages on Ubuntu 22.04.
+A manual run produces a test artifact. A version tag such as `v0.1.0` runs the
+tests and publishes both packages, the AppImage metadata and `install.sh` on
+GitHub Releases, with the wing icon and an install link in the release notes.
+
 ## `zmk_core::keymap`
 
 Parsing uses `tree-sitter` + `tree-sitter-devicetree`. The source text is the

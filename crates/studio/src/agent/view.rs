@@ -18,7 +18,7 @@ pub(crate) fn snapshot(cx: &App) -> Value {
 
 pub(crate) fn open_setup(socket: Result<PathBuf, String>, window: &mut Window, cx: &mut App) {
     let command = socket.and_then(|socket| {
-        let executable = appimage()
+        let executable = crate::app_update::image()
             .or_else(|| std::env::current_exe().ok())
             .ok_or_else(|| "Could not find the ALI executable.".to_owned())?;
         Ok(setup_command(&executable, &socket).into())
@@ -65,14 +65,4 @@ impl Render for Setup {
                 ),
             )
     }
-}
-
-/// The outer AppImage, including when started through the `ali` symlink.
-/// Desktop apps can inherit APPIMAGE from the terminal that launched them.
-fn appimage() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os("APPDIR")?);
-    if std::env::current_exe().ok()? != dir.join("usr/bin/zmk-keymap-studio").canonicalize().ok()? {
-        return None;
-    }
-    PathBuf::from(std::env::var_os("APPIMAGE")?).canonicalize().ok()
 }

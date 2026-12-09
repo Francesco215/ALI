@@ -21,6 +21,7 @@ pub enum Command {
     Setup,
     Tour,
     Doctor,
+    UpdateApp,
     Assistant,
     Help,
 }
@@ -50,6 +51,7 @@ pub const COMMANDS: &[Spec] = &[
     spec("history", "", "", "earlier versions"),
     spec("open", "o", "", "choose another keyboard"),
     spec("assistant", "ai", "", "show the assistant setup command"),
+    spec("update-app", "", "", "check for an ALI update"),
     spec("doctor", "", "", "check what is working"),
     spec("manual", "", "", "copy the firmware by hand"),
     spec("tour", "tutorial", "", "show the first steps again"),
@@ -92,6 +94,7 @@ pub fn parse(line: &str, layers: &[String]) -> Result<Command, String> {
         "open" | "o" => none(Command::Open),
         "setup" => none(Command::Setup),
         "tour" | "tutorial" => none(Command::Tour),
+        "update-app" => none(Command::UpdateApp),
         "doctor" => none(Command::Doctor),
         "assistant" | "ai" => none(Command::Assistant),
         "help" | "h" => none(Command::Help),

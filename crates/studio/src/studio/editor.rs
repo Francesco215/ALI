@@ -745,6 +745,7 @@ impl Studio {
             },
             Command::Setup => self.leave_for(AfterPrompt::Setup, window, cx),
             Command::Tour => self.tour = Some(Tour::default()),
+            Command::UpdateApp => cx.emit(StudioEvent::UpdateApp),
             Command::Doctor => self.open_doctor(window, cx),
             Command::Assistant => cx.emit(StudioEvent::OpenAssistant),
             Command::Help => self.open_help(window, cx),

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ALI split keyboard wings</title>
+  <rect x="4" y="4" width="248" height="248" rx="48" fill="#1a1b26"/>
+  <g fill="#bb9af7">
+    <path id="wing" transform="translate(22 77)" d="M0 9h52v15h19v15h16v15h13v26H85V69H72V54H56V38H21V24H8v-7H0z M27 49h24v16h15v15h14v14H62v-8H48V72H34V60h-7z"/>
+    <use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#wing" transform="translate(256 0) scale(-1 1)"/>
+  </g>
+</svg>
