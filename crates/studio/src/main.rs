@@ -87,13 +87,19 @@ fn has_display() -> bool {
 }
 
 fn main() -> ExitCode {
-    agent::remember_executable();
-    // An agent started from the assistant pane must not think it is nested in
-    // the one that may have started the app.
-    // SAFETY: no other thread exists yet.
-    unsafe {
-        std::env::remove_var("CLAUDECODE");
-        std::env::remove_var("CLAUDE_CODE_ENTRYPOINT");
+    let mut command = std::env::args_os().skip(1);
+    if command.next().as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
+        let Some(socket) = command.next().filter(|_| command.next().is_none()) else {
+            eprintln!("usage: zmk-keymap-studio --mcp <socket>");
+            return ExitCode::from(2);
+        };
+        return match agent::run(std::path::Path::new(&socket)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ALI assistant connection: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let args = match parse_args() {
         Ok(args) => args,

@@ -5,11 +5,13 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use futures::StreamExt as _;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 use zmk_core::keymap::Keymap;
 use zmk_core::layout::PhysicalLayout;
 
-use crate::agent::{self, AgentEvent, AgentPane};
+use crate::agent::{self, Bridge};
 use crate::debug_state::DebugStateWriter;
 use crate::layouts::{self, Cache, Request};
 use crate::settings::Settings;
@@ -141,36 +143,41 @@ pub struct Shell {
     /// it on Cancel.
     previous: Option<Entity<Studio>>,
     _subscription: Option<Subscription>,
-    /// The assistant pane, under whichever screen is shown, so a session
-    /// survives switching keyboards.
-    assistant: Entity<AgentPane>,
-    _assistant: [Subscription; 2],
+    assistant: Result<Bridge, String>,
+    _assistant_requests: Option<Task<()>>,
+    _assistant_shortcut: Subscription,
 }
 
 impl Shell {
     pub fn new(start: Start, launch: Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let assistant = cx.new(|cx| AgentPane::new(window, cx));
-        let events = cx.subscribe_in(&assistant, window, |this, _, event, window, cx| match event {
-            AgentEvent::Restart => this.restart(cx),
-            AgentEvent::Closed => {
-                match &this.screen {
-                    Some(Screen::Studio(studio)) => studio.update(cx, |s, cx| s.focus_editor(window, cx)),
-                    Some(Screen::Welcome(welcome)) => welcome.update(cx, |w, cx| w.focus_page(window, cx)),
-                    None => {}
-                }
-                cx.notify();
+        let (assistant, requests) = match Bridge::start() {
+            Ok((bridge, mut requests)) => {
+                let task = cx.spawn(async move |this, cx| {
+                    while let Some(request) = requests.next().await {
+                        let outcome = this.update(cx, |this, cx| match &this.screen {
+                            Some(Screen::Studio(studio)) => studio.update(cx, |studio, cx| {
+                                studio.assistant_tool(request.call, cx)
+                            }),
+                            _ => Err("Open a keyboard in ALI, then try again.".into()),
+                        });
+                        let Ok(outcome) = outcome else { break };
+                        request.reply.send(outcome).ok();
+                    }
+                });
+                (Ok(bridge), Some(task))
             }
-        });
+            Err(error) => (Err(format!("Could not open the assistant connection. {error}")), None),
+        };
         let weak = cx.entity().downgrade();
         let shortcut = cx.intercept_keystrokes(move |event, window, cx| {
-            if !agent::is_shortcut(&event.keystroke) {
+            if !agent::is_shortcut(&event.keystroke) || window.has_active_dialog(cx) {
                 return;
             }
             let handled = weak.update(cx, |this, cx| {
                 // While a key press is being assigned, it is that key.
                 let capturing = matches!(&this.screen, Some(Screen::Studio(s)) if s.read(cx).capturing());
                 if !capturing {
-                    this.toggle_assistant(window, cx);
+                    this.open_assistant(window, cx);
                 }
                 !capturing
             });
@@ -180,7 +187,8 @@ impl Shell {
         });
         let mut shell = Shell {
             assistant,
-            _assistant: [events, shortcut],
+            _assistant_requests: requests,
+            _assistant_shortcut: shortcut,
             debug_state: launch.debug_state.clone().map(|p| Rc::new(DebugStateWriter::new(p))),
             launch,
             screen: None,
@@ -223,15 +231,12 @@ impl Shell {
                 if let Some(studio) = this.previous.take() {
                     studio.update(cx, |s, cx| s.set_active(true, window, cx));
                     this.subscribe_studio(&studio, window, cx);
-                    let path = studio.read(cx).path().to_path_buf();
-                    this.assistant.update(cx, |a, cx| a.set_keymap(Some(path), cx));
                     this.screen = Some(Screen::Studio(studio));
                     cx.notify();
                 }
             }
         }));
         self.screen = Some(Screen::Welcome(welcome));
-        self.assistant.update(cx, |a, cx| a.set_keymap(None, cx));
         window.set_window_title("ZMK Keymap Studio");
         cx.notify();
     }
@@ -249,29 +254,9 @@ impl Shell {
         self.show_welcome(start, true, None, window, cx);
     }
 
-    fn toggle_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.assistant.update(cx, |a, cx| a.toggle(window, cx));
-        cx.notify();
-    }
-
-    /// Run the rebuilt app in place of this one.
-    fn restart(&mut self, cx: &mut Context<Self>) {
-        let studio = match &self.screen {
-            Some(Screen::Studio(s)) => Some(s.clone()),
-            _ => self.previous.clone(),
-        };
-        if let Some(studio) = studio.as_ref().filter(|s| s.read(cx).dirty()) {
-            studio.update(cx, |s, cx| s.say("Save your changes first, then press Restart app".into(), cx));
-            return;
-        }
-        match agent::relaunch() {
-            Ok(()) => cx.quit(),
-            Err(err) => {
-                if let Some(studio) = studio {
-                    studio.update(cx, |s, cx| s.say(format!("Could not restart: {err}"), cx));
-                }
-            }
-        }
+    fn open_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let socket = self.assistant.as_ref().map(|bridge| bridge.socket().to_path_buf()).map_err(Clone::clone);
+        agent::open_setup(socket, window, cx);
     }
 
     fn open(&mut self, path: PathBuf, opening: Opening, selection: Option<PhysicalLayout>, window: &mut Window, cx: &mut Context<Self>) {
@@ -301,7 +286,6 @@ impl Shell {
             "{} - ZMK Keymap Studio",
             path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
         );
-        self.assistant.update(cx, |a, cx| a.set_keymap(Some(path.clone()), cx));
         let options = StudioOptions {
             path,
             keymap: loaded.keymap,
@@ -322,7 +306,7 @@ impl Shell {
 
     fn subscribe_studio(&mut self, studio: &Entity<Studio>, window: &mut Window, cx: &mut Context<Self>) {
         self._subscription = Some(cx.subscribe_in(studio, window, |this, studio, event, window, cx| match event {
-            StudioEvent::ToggleAssistant => this.toggle_assistant(window, cx),
+            StudioEvent::OpenAssistant => this.open_assistant(window, cx),
             StudioEvent::Setup => this.leave_studio(studio, welcome::Start::Wizard, window, cx),
             StudioEvent::ChooseKeyboard => this.leave_studio(studio, welcome::Start::Choose, window, cx),
         }));
@@ -330,19 +314,14 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let child = match &self.screen {
             Some(Screen::Welcome(w)) => Some(w.clone().into_any_element()),
             Some(Screen::Studio(s)) => Some(s.clone().into_any_element()),
             None => None,
         };
-        let assistant = self.assistant.read(cx);
-        let pane = assistant
-            .is_open()
-            .then(|| div().flex_none().w_full().h(relative(assistant.height())).child(self.assistant.clone()));
         gpui_kit::component::v_flex()
             .size_full()
             .child(div().flex_1().min_h_0().w_full().children(child))
-            .children(pane)
     }
 }
