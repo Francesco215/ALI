@@ -40,6 +40,8 @@ pub struct StudioOptions {
     /// "unchanged since the last write" check sees every screen.
     pub debug_state: Option<Rc<DebugStateWriter>>,
     pub initial_status: String,
+    /// The layout is a stand-in: download the real one in the background.
+    pub upgrade: Option<crate::shell::Upgrade>,
     /// Start the one-time build tools download right away.
     pub start_setup: bool,
 }
@@ -113,7 +115,18 @@ pub struct Studio {
     history_selected: usize,
     history_diff: Vec<String>,
     _poll: Task<()>,
+    _layout_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Which part of the keyboard the connected half is, for the drawings.
+fn art_part(fw: &Firmware) -> crate::illustration::Part {
+    use crate::illustration::Part;
+    match fw.half_label().as_str() {
+        "the left half" => Part::Left,
+        "the right half" => Part::Right,
+        _ => Part::Whole,
+    }
 }
 
 impl Studio {
@@ -176,12 +189,21 @@ impl Studio {
         if options.start_setup && fw.available() && fw.readiness != zmk_firmware::toolchain::Readiness::Ready {
             fw.setup_and_build(saved_source.clone(), None);
         }
-        let part = match fw.half_label().as_str() {
-            "the left half" => crate::illustration::Part::Left,
-            "the right half" => crate::illustration::Part::Right,
-            _ => crate::illustration::Part::Whole,
-        };
-        let art = Rc::new(crate::illustration::Art::new(&options.layout, part));
+        let art = Rc::new(crate::illustration::Art::new(&options.layout, art_part(&fw)));
+        // A stand-in layout is replaced by the real one once it is downloaded.
+        let layout_task = options.upgrade.map(|upgrade| {
+            cx.spawn(async move |this, cx| {
+                let found = cx
+                    .background_executor()
+                    .spawn(async move {
+                        crate::layouts::fetch(&upgrade.request, &upgrade.wanted, &crate::layouts::Cache::standard())
+                    })
+                    .await;
+                if let Some(layout) = found {
+                    this.update(cx, |this, cx| this.set_layout(layout, cx)).ok();
+                }
+            })
+        });
         let keyboard_name =
             crate::discover::keyboard(&options.path).map(|k| k.name).unwrap_or_else(|| file_name.clone());
         // Background builds and flashes report through `Firmware::poll`.
@@ -228,8 +250,21 @@ impl Studio {
             history_selected: 0,
             history_diff: Vec::new(),
             _poll: poll,
+            _layout_task: layout_task,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The keyboard's real layout arrived (downloaded in the background):
+    /// draw it instead of the stand-in. Key numbers mean something else now,
+    /// so the selection is dropped.
+    fn set_layout(&mut self, layout: PhysicalLayout, cx: &mut Context<Self>) {
+        self.art = Rc::new(crate::illustration::Art::new(&layout, art_part(&self.fw)));
+        self.status = format!("Loaded the keyboard's layout ({})", layout.name);
+        self.layout = layout;
+        self.selected = None;
+        self.hovered = None;
+        cx.notify();
     }
 
     /// See `active`. Back from the chooser, focus returns to the keymap.

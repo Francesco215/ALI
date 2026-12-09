@@ -7,6 +7,7 @@ mod discover;
 mod firmware;
 mod illustration;
 mod keyboard;
+mod layouts;
 mod save;
 mod settings;
 mod shell;

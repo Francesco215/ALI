@@ -7,6 +7,8 @@ use zmk_firmware::config::ConfigRepo;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keyboard {
+    /// ZMK's name for it, as in the shield: "corne", "lily58".
+    pub id: String,
     /// "Corne"
     pub name: String,
     /// "nice!nano v2"
@@ -81,12 +83,12 @@ pub fn keyboard(path: &Path) -> Option<Keyboard> {
     let shield = target.and_then(|t| t.shield.clone());
     let base = shield.as_deref().map(shield_base);
     let keymap = find_keymap(&repo.config_dir, base.as_deref())?;
-    let name = base
-        .as_deref()
-        .map(title)
-        .unwrap_or_else(|| keymap.file_stem().map(|s| title(&s.to_string_lossy())).unwrap_or_default());
+    let id = base
+        .clone()
+        .unwrap_or_else(|| keymap.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+    let name = title(&id);
     let board = target.map(|t| board_name(&t.board)).unwrap_or_default();
-    Some(Keyboard { name, board, root: repo.root, keymap })
+    Some(Keyboard { id, name, board, root: repo.root, keymap })
 }
 
 /// The keymap a path names: the file itself, or the one in the config
@@ -185,6 +187,7 @@ mod tests {
         .unwrap();
         let found = find_keyboards(&[home.clone()]);
         assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "corne");
         assert_eq!(found[0].name, "Corne");
         assert_eq!(found[0].board, "nice!nano v2");
         assert!(found[0].keymap.ends_with("config/corne.keymap"));

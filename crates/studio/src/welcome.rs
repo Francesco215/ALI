@@ -18,6 +18,8 @@ use zmk_firmware::toolchain::{Readiness, Toolchain};
 use crate::debug_state::DebugStateWriter;
 use crate::discover::{self, Keyboard};
 use crate::illustration::{self, Art, Part, Scene};
+use crate::layouts;
+use crate::shell::{self, Launch};
 use zmk_core::layout::PhysicalLayout;
 
 const ACCENT: Hsla = Hsla { h: 205. / 360., s: 0.95, l: 0.62, a: 1.0 };
@@ -46,13 +48,13 @@ pub struct Welcome {
     message: Option<String>,
     focus: FocusHandle,
     debug_state: Option<Rc<DebugStateWriter>>,
-    /// Drawings of the keyboard (the whole one, and a half for the
-    /// download page), from the layout the app edits with.
-    picture: Option<Rc<Art>>,
-    half: Option<Rc<Art>>,
-    /// The layout came from --layout: draw it for every keyboard, not only
-    /// for Cornes (the built-in layout).
-    custom_layout: bool,
+    /// What the command line asked for (--layout).
+    launch: Launch,
+    /// A picture of each found keyboard (same order as `keyboards`), drawn
+    /// from its own layout when that is known without downloading anything.
+    pictures: Vec<Option<Rc<Art>>>,
+    /// The left half of the keyboard being set up, for the download page.
+    setup_half: Option<Rc<Art>>,
     _scan: Task<()>,
 }
 
@@ -63,16 +65,24 @@ impl Welcome {
         switching: bool,
         message: Option<String>,
         debug_state: Option<Rc<DebugStateWriter>>,
-        layout: Option<(Rc<PhysicalLayout>, bool)>,
+        launch: Launch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let scan_launch = launch.clone();
         let scan = cx.spawn(async move |this, cx| {
-            let found = cx
+            let (found, layouts) = cx
                 .background_executor()
-                .spawn(async { discover::find_keyboards(&discover::search_roots()) })
+                .spawn(async move {
+                    let explicit = shell::load_explicit(&scan_launch).ok().flatten();
+                    let found = discover::find_keyboards(&discover::search_roots());
+                    let layouts: Vec<Option<PhysicalLayout>> =
+                        found.iter().map(|k| layouts::picture_layout(&k.keymap, explicit.as_ref())).collect();
+                    (found, layouts)
+                })
                 .await;
             this.update(cx, |this, cx| {
+                this.pictures = layouts.iter().map(|l| l.as_ref().map(|l| Rc::new(Art::picture(l)))).collect();
                 this.keyboards = found;
                 this.scanning = false;
                 cx.notify();
@@ -90,9 +100,9 @@ impl Welcome {
             message,
             focus,
             debug_state,
-            picture: layout.as_ref().map(|(l, _)| Rc::new(Art::picture(l))),
-            half: layout.as_ref().map(|(l, _)| Rc::new(Art::new(l, Part::Left))),
-            custom_layout: layout.is_some_and(|(_, custom)| custom),
+            launch,
+            pictures: Vec::new(),
+            setup_half: None,
             _scan: scan,
         }
     }
@@ -104,6 +114,9 @@ impl Welcome {
         match readiness {
             Some(Readiness::Ready) | None => cx.emit(WelcomeEvent::Open { keymap, setup: false }),
             Some(r) => {
+                let explicit = shell::load_explicit(&self.launch).ok().flatten();
+                self.setup_half = layouts::picture_layout(&keymap, explicit.as_ref())
+                    .map(|l| Rc::new(Art::new(&l, Part::Left)));
                 self.page = Page::Setup { keymap, update: r == Readiness::Outdated };
                 cx.notify();
             }
@@ -193,9 +206,9 @@ impl Welcome {
         );
     }
 
-    /// The drawing fits this keyboard: the layout is the one it uses.
-    fn drawable(&self, k: &Keyboard) -> bool {
-        self.picture.is_some() && (self.custom_layout || k.name.to_ascii_lowercase().starts_with("corne"))
+    /// The picture of keyboard number `ix`, if its layout is known.
+    fn picture(&self, ix: usize) -> Option<&Rc<Art>> {
+        self.pictures.get(ix)?.as_ref()
     }
 
     fn render_choose(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -215,12 +228,12 @@ impl Welcome {
                 .cursor_pointer()
                 .when(selected, |d| d.border_color(ACCENT).bg(ACCENT.opacity(0.12)))
                 .when(!selected, |d| d.border_color(theme.border).hover(|s| s.bg(theme.secondary)))
-                .child(match (&self.picture, self.drawable(k)) {
-                    (Some(art), true) => div()
+                .child(match self.picture(ix) {
+                    Some(art) => div()
                         .flex_none()
                         .child(illustration::picture(art.clone(), 84., 34., selected))
                         .into_any_element(),
-                    _ => Icon::new(Lucide::Keyboard)
+                    None => Icon::new(Lucide::Keyboard)
                         .size(px(22.))
                         .text_color(if selected { ACCENT } else { muted })
                         .into_any_element(),
@@ -280,9 +293,9 @@ impl Welcome {
             "Change what every key does, then put it on your keyboard with one click."
         };
         // The chosen keyboard, drawn; else the generic icon.
-        let visual = match (&self.picture, self.keyboards.get(self.selected)) {
-            (Some(art), Some(k)) if self.drawable(k) => illustration::picture(art.clone(), 440., 160., false),
-            _ => icon_tile(Lucide::Keyboard),
+        let visual = match self.picture(self.selected) {
+            Some(art) => illustration::picture(art.clone(), 440., 160., false),
+            None => icon_tile(Lucide::Keyboard),
         };
         v_flex()
             .gap_5()
@@ -339,11 +352,9 @@ impl Welcome {
             )
         };
         let later = keymap.clone();
-        let drawable = self.keyboards.get(self.selected).is_some_and(|k| self.drawable(k))
-            || self.keyboards.is_empty() && self.custom_layout;
-        let visual = match (&self.half, drawable) {
-            (Some(art), true) => illustration::illustration(art.clone(), Scene::Download, 320., 200.),
-            _ => icon_tile(Lucide::Download),
+        let visual = match &self.setup_half {
+            Some(art) => illustration::illustration(art.clone(), Scene::Download, 320., 200.),
+            None => icon_tile(Lucide::Download),
         };
         v_flex()
             .gap_5()

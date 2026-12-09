@@ -10,58 +10,79 @@ use zmk_core::keymap::Keymap;
 use zmk_core::layout::PhysicalLayout;
 
 use crate::debug_state::DebugStateWriter;
+use crate::layouts::{self, Cache, Request};
 use crate::settings::Settings;
 use crate::studio::{Studio, StudioEvent, StudioOptions};
 use crate::welcome::{Welcome, WelcomeEvent};
 
-/// The Corne layout, built into the binary so it works wherever the binary is.
-const DEFAULT_LAYOUT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/corne-layout.json"));
-
 /// What every keymap opened in this window shares.
 #[derive(Clone, Default)]
 pub struct Launch {
-    /// None = the built-in Corne layout.
+    /// `--layout`: draw every keyboard with this file instead of its own layout.
     pub layout: Option<PathBuf>,
     pub layout_name: Option<String>,
     pub debug_state: Option<PathBuf>,
 }
 
-/// Read and parse `path` with the layout. Returns the keymap, the layout
-/// and the first status line.
-pub fn load(path: &Path, launch: &Launch) -> Result<(Keymap, PhysicalLayout, String), String> {
+/// A keymap read from disk, with the layout to draw it with.
+pub struct Loaded {
+    pub keymap: Keymap,
+    pub layout: PhysicalLayout,
+    /// The first status line.
+    pub status: String,
+    /// The layout is a stand-in and a real one can be downloaded.
+    pub upgrade: Option<Upgrade>,
+}
+
+/// What to download to draw a keyboard properly (see `layouts::fetch`).
+#[derive(Clone)]
+pub struct Upgrade {
+    pub request: Request,
+    pub wanted: Vec<String>,
+}
+
+/// Read and parse `path`, and pick its layout without using the network.
+pub fn load(path: &Path, launch: &Launch) -> Result<Loaded, String> {
     let source = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let keymap = Keymap::parse(&source).map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
-    let layout = load_layout(launch)?;
-    let mut status =
-        format!("Loaded {} layers, {} keys ({})", keymap.layers().len(), layout.keys.len(), layout.name);
+    let request = Request::new(path, &keymap);
+    let resolved = layouts::resolve(&request, load_explicit(launch)?, &Cache::standard());
+    let layout = &resolved.layout;
+    let mut status = format!("Loaded {} layers, {} keys ({})", keymap.layers().len(), layout.keys.len(), layout.name);
     if let Some(layer) = keymap.layers().iter().find(|l| l.bindings.len() != layout.keys.len()) {
         status = format!(
             "Warning: layer {} has {} bindings but the layout has {} keys",
             layer.title(),
             layer.bindings.len(),
+            layout.keys.len(),
+        );
+    } else if !resolved.is_real() {
+        status = format!(
+            "Loaded {} layers, {} keys. Shown as a plain grid: this keyboard's own layout isn't known.",
+            keymap.layers().len(),
             layout.keys.len()
         );
     }
-    Ok((keymap, layout, status))
+    if let Some(note) = &resolved.note {
+        status = format!("{status} ({note})");
+    }
+    let upgrade = (!resolved.download.is_empty()).then(|| Upgrade { request, wanted: resolved.download.clone() });
+    Ok(Loaded { keymap, layout: resolved.layout, status, upgrade })
 }
 
-/// The physical layout: `--layout`, else the built-in Corne.
-pub fn load_layout(launch: &Launch) -> Result<PhysicalLayout, String> {
-    let (layout_json, layout_source) = match &launch.layout {
-        Some(path) => (
-            std::fs::read_to_string(path).map_err(|e| format!("cannot read layout {}: {e}", path.display()))?,
-            path.display().to_string(),
-        ),
-        None => (DEFAULT_LAYOUT.to_string(), "built-in corne-layout.json".to_string()),
-    };
-    PhysicalLayout::from_json(&layout_json, launch.layout_name.as_deref())
-        .map_err(|e| format!("cannot load layout {layout_source}: {e}"))
+/// The layout named on the command line, if any.
+pub fn load_explicit(launch: &Launch) -> Result<Option<PhysicalLayout>, String> {
+    let Some(path) = &launch.layout else { return Ok(None) };
+    let json = std::fs::read_to_string(path).map_err(|e| format!("cannot read layout {}: {e}", path.display()))?;
+    PhysicalLayout::from_json(&json, launch.layout_name.as_deref())
+        .map(Some)
+        .map_err(|e| format!("cannot load layout {}: {e}", path.display()))
 }
 
 /// What to show first.
 pub enum Start {
     /// Already loaded (main checked an explicit path before opening the window).
-    Keymap { path: PathBuf, loaded: (Keymap, PhysicalLayout, String) },
+    Keymap { path: PathBuf, loaded: Loaded },
     Welcome { message: Option<String> },
 }
 
@@ -98,8 +119,8 @@ impl Shell {
 
     fn show_welcome(&mut self, switching: bool, message: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let debug = self.debug_state.clone();
-        let layout = load_layout(&self.launch).ok().map(|l| (Rc::new(l), self.launch.layout.is_some()));
-        let welcome = cx.new(|cx| Welcome::new(switching, message, debug, layout, window, cx));
+        let launch = self.launch.clone();
+        let welcome = cx.new(|cx| Welcome::new(switching, message, debug, launch, window, cx));
         self._subscription = Some(cx.subscribe_in(&welcome, window, |this, _, event, window, cx| match event {
             WelcomeEvent::Open { keymap, setup } => this.open(keymap.clone(), *setup, window, cx),
             WelcomeEvent::Cancel => {
@@ -132,7 +153,7 @@ impl Shell {
     fn show_studio(
         &mut self,
         path: PathBuf,
-        (keymap, layout, initial_status): (Keymap, PhysicalLayout, String),
+        loaded: Loaded,
         start_setup: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -145,10 +166,11 @@ impl Shell {
         );
         let options = StudioOptions {
             path,
-            keymap,
-            layout,
+            keymap: loaded.keymap,
+            layout: loaded.layout,
             debug_state: self.debug_state.clone(),
-            initial_status,
+            initial_status: loaded.status,
+            upgrade: loaded.upgrade,
             start_setup,
         };
         let studio = cx.new(|cx| Studio::new(options, window, cx));

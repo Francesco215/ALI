@@ -21,7 +21,7 @@ Layout of the workspace:
 | `crates/zmk-firmware/module/` | A Zephyr module added to every local build: restart into the bootloader on a USB serial signal (see below). |
 | `crates/studio` | The GPUI Kit app (`zmk-keymap-studio` binary). |
 | `scripts/zmk-setup.sh` | Installs the build environment (built into the binary; the app and `zmk-fw setup` run it). |
-| `data/` | `corne-layout.json` (QMK-style info.json), `zmk-keycodes.json` and `zmk-behaviors.json` (ZMK, MIT, see `data/LICENSE-ZMK`). |
+| `data/` | `corne-layout.json` (QMK-style info.json), `zmk-keycodes.json` and `zmk-behaviors.json` (ZMK, MIT, see `data/LICENSE-ZMK`), `keymap-drawer/` (keyboard-to-layout table and layouts from keymap-drawer, MIT, rebuilt by `scripts/vendor-keymap-drawer.py`). |
 | `fixtures/corne.keymap` | A copy of a real hand-written Corne keymap. Never edit it in place: tests copy it. |
 | `docs/gpui-kit-skill/` | GPUI Kit's own API guide (Apache-2.0 / CC BY 4.0). Read it before writing UI code. |
 
@@ -121,6 +121,38 @@ unrotated top-left in absolute key units; the key is rotated by `r` degrees
 around `(rx, ry)`, clockwise on screen. When `r` is set but `rx`/`ry` are
 missing they default to the key's own `x`/`y`. Key index i of the layout is
 binding index i of every layer.
+
+## Which layout a keyboard is drawn with
+
+Any keyboard can be opened; its picture comes from the first of these that
+has a layout with exactly as many keys as the keymap has bindings per layer
+(`studio/src/layouts.rs`, `zmk_core::catalog`):
+
+1. `--layout <info.json>`: used for every keyboard, as given.
+2. An `info.json` next to the keymap, or in the config repo's top folder:
+   the user's own file wins. (A file that does not parse is reported in the
+   status line and skipped.)
+3. The built-in table, from [keymap-drawer](https://github.com/caksoylar/keymap-drawer)
+   (MIT): ZMK keyboard name (the shield, else the keymap's file name) ->
+   QMK keyboard + layout. Layouts keymap-drawer ships itself (Corne, Lily58,
+   Sofle, Kyria, Ferris/Sweep, Glove80, ... 49 of them) are inside the binary;
+   the rest are QMK's `info.json`, downloaded once from keyboards.qmk.fm and
+   kept in `$XDG_CACHE_HOME/zmk-keymap-studio/qmk-layouts`. When a variant has
+   another key count (5 vs 6 column Corne) the table's other entries are tried.
+4. The built-in Corne (`data/corne-layout.json`), for a Corne the table does
+   not know by name.
+5. A plain 12-column grid: better than a wrong picture.
+
+Opening a keymap never waits for the network: it starts with 1-5 and, when
+the table knows the keyboard but its layout is not on this computer yet, the
+download runs in the background and the picture is swapped in when it arrives
+(the selection is cleared, since key numbers change). Only names from the
+table are ever requested, never the user's own; a keyboard QMK does not have
+is not asked about again for a week; offline just keeps the stand-in.
+
+Not supported yet (those keyboards fall through to 4/5): ZMK's shared layouts
+(60/65/75% boards, `zmk_shared_layout`) and parametrised grids
+(`ortho_layout`), 80 of keymap-drawer's table entries.
 
 ## `zmk_core::keycodes`
 
