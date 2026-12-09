@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/zmk-core", "crates/zmk-firmware", "crates/studio"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+[profile.dev]
+# GPUI is slow unoptimised; optimise dependencies but keep our crates fast to rebuild.
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,4 @@
+name: zmk-keymap-studio
+build:
+  cmake: .
+  kconfig: Kconfig

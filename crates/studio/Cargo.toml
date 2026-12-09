@@ -1,0 +1,16 @@
+[package]
+name = "studio"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "zmk-keymap-studio"
+path = "src/main.rs"
+
+[dependencies]
+zmk-core = { path = "../zmk-core" }
+zmk-firmware = { path = "../zmk-firmware" }
+gpui-kit = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

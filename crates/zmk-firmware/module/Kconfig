@@ -1,0 +1,10 @@
+config KEYMAP_STUDIO_USB_RESTART
+	bool "Let Keymap Studio restart the keyboard into its UF2 bootloader over USB"
+	default y
+	depends on USB_CDC_ACM
+	select CDC_ACM_DTE_RATE_CALLBACK_SUPPORT
+	help
+	  Keymap Studio sets the keyboard's USB serial port to 1200 baud and
+	  then, within a second, to 2400 baud. On that sequence the keyboard
+	  reboots into its UF2 bootloader, as the &bootloader behavior does,
+	  so flashing needs no double-tap of the reset button.
