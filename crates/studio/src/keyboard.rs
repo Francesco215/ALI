@@ -12,7 +12,7 @@ use zmk_core::layout::{KeyGeometry, PhysicalLayout};
 
 use crate::theme::{self, alpha, color};
 
-/// Space kept free around the keyboard inside the canvas, in logical px.
+/// Maximum space kept free around the keyboard inside the canvas, in logical px.
 const CANVAS_PADDING: f32 = 28.0;
 /// Gap between neighbouring keys, per side, in key units.
 pub(crate) const KEY_GAP: f32 = 0.05;
@@ -33,7 +33,9 @@ pub struct KeyboardTransform {
 impl KeyboardTransform {
     /// Fit a layout with `layout_bounds` (min_x, min_y, max_x, max_y) into `canvas`.
     pub fn fit(canvas: Bounds<Pixels>, layout_bounds: (f32, f32, f32, f32)) -> Self {
-        Self::fit_padded(canvas, layout_bounds, CANVAS_PADDING)
+        let short_side = canvas.size.width.min(canvas.size.height).as_f32();
+        let padding = (short_side * 0.1).min(CANVAS_PADDING);
+        Self::fit_padded(canvas, layout_bounds, padding)
     }
 
     /// `fit`, keeping `padding` px free on every side.
@@ -421,6 +423,11 @@ pub fn paint_keyboard(
         fill_polygon(&outline(KEY_GAP + edge / scale, lift(i)), fade(face), window);
     }
 
+    // Below this size the legends run together, even at their smallest font.
+    if scale < 10.0 {
+        return t;
+    }
+
     let bold = Font { weight: FontWeight::BOLD, ..paint.font.clone() };
     for (i, key) in paint.layout.keys.iter().enumerate() {
         let Some(label) = paint.labels.get(i) else { continue };
@@ -493,6 +500,11 @@ mod tests {
         assert!((back.0 - 7.5).abs() < 1e-4 && (back.1 - 2.5).abs() < 1e-4);
         // Width-limited: 15u across 1000 - 2 * padding.
         assert!((t.scale() - (1000.0 - 2.0 * CANVAS_PADDING) / 15.0).abs() < 1e-3);
+
+        let compact = Bounds::new(point(px(0.), px(0.)), size(px(500.), px(75.)));
+        let t = KeyboardTransform::fit(compact, (0.0, 0.0, 15.0, 5.0));
+        assert_eq!(t.to_px((0.0, 0.0)), (160.0, 7.5));
+        assert_eq!(t.to_px((15.0, 5.0)), (340.0, 67.5));
     }
 
     #[test]

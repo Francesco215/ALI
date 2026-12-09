@@ -228,8 +228,8 @@ checkboxes and dialogs match. Keys are drawn as key caps, not text.
      so private repositories work only where git is already signed in;
      nothing is ever pushed). A folder there that is already a clone of that
      address is used as it is.
-  4. Check the shape: the keymap drawn; `n` picks an `info.json`, remembered
-     for that keymap.
+  4. Check the shape: the preview fits the space available above the buttons.
+     `n` picks an `info.json`, remembered for that keymap.
   5. Building tools: the one-time download only on an explicit click
      (Enter is "Later"); it keeps running into the editor. Downloads are one
      at a time across the app: a second one waits for the first.
@@ -344,8 +344,9 @@ Update Keyboard explains that and offers **Choose Keyboard…**.
   twice (the button ripples twice) · Installing (light sweeps across the
   keys) · Your keyboard is up to date (keys turn green, a check mark) ·
   failed (a red "!"). Under it, a title, one sentence, one main button, and
-  once built, `m` to copy the firmware by hand. It takes the keyboard: Enter
-  is its main button, Esc its Cancel/Close, other keys do nothing (trying the
+  once built, `m` to copy the firmware by hand. In a short window the drawing
+  and log use less space so the update state and controls stay visible. Enter
+  activates the main button, Esc cancels or closes the screen, and other keys do nothing (trying the
   freshly updated keyboard must not edit the keymap). A failed build says
   "Line 23 of corne.keymap: …"; Show Details has the full output. When the
   firmware enables ZMK Studio, the done state notes that changes saved in ZMK
@@ -424,7 +425,8 @@ skips approvals. Programs are looked for on `PATH`, `~/.local/bin` and
   to keep, and Save never writes over a change it has not shown.
 - While the terminal has focus it gets every key except Ctrl+Shift+A;
   Ctrl+Shift+C / Ctrl+Shift+V copy and paste. Not supported: input methods and
-  dead keys.
+  dead keys. Closing the pane returns keyboard input to the current editor,
+  chooser, or setup page.
 
 `agent/term.rs` is the terminal session (`alacritty_terminal`) and the key
 encoding; `agent/view.rs` paints it.

@@ -205,11 +205,10 @@ impl Art {
     }
 }
 
-/// An animated drawing of `scene`, `w` × `h` px.
-pub fn illustration(art: Rc<Art>, scene: Scene, w: f32, h: f32) -> AnyElement {
+/// An animated drawing of `scene` that fills its container.
+pub fn illustration(art: Rc<Art>, scene: Scene) -> AnyElement {
     div()
-        .w(px(w))
-        .h(px(h))
+        .size_full()
         .with_animation(("illustration", scene.index()), scene.animation(), move |d, t| {
             let art = art.clone();
             d.child(canvas(|_, _, _| {}, move |bounds, _, window, _| paint_scene(bounds, &art, scene, t, window)).size_full())
@@ -235,7 +234,11 @@ pub fn picture(art: Rc<Art>, w: f32, h: f32, highlight: bool) -> AnyElement {
 const CABLE_ROOM: f32 = 40.0;
 
 fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: &mut Window) {
-    let room = if art.show_controller { CABLE_ROOM } else { 8.0 };
+    let room = if art.show_controller && (scene.plugged() || matches!(scene, Scene::Connect | Scene::Download)) {
+        CABLE_ROOM.min(bounds.size.height.as_f32() * 0.25)
+    } else {
+        8.0
+    };
     let inner = Bounds::new(
         point(bounds.origin.x, bounds.origin.y + px(room)),
         size(bounds.size.width, (bounds.size.height - px(room + 6.0)).max(px(1.0))),
@@ -400,7 +403,7 @@ fn paint_badge(art: &Art, tr: &KeyboardTransform, scene: Scene, t: f32, window: 
     let n = art.keys.len().max(1) as f32;
     let (sx, sy) = art.keys.iter().map(|k| k.center()).fold((0.0, 0.0), |(x, y), c| (x + c.0, y + c.1));
     let (bx, by) = tr.to_px((sx / n, sy / n));
-    let size_px = 34.0;
+    let size_px = (tr.scale() * 1.15).min(34.0);
     let r = size_px * t.clamp(0.0, 1.0);
     if r < 1.0 {
         return;

@@ -574,18 +574,15 @@ impl Studio {
         };
         // Copying the file by hand works whenever there is a file.
         let by_hand = matches!(self.fw.build, BuildState::Done { .. }) && scene != Scene::Done;
-        let content = v_flex()
-            .id("update-sheet")
-            .flex_1()
-            .min_h_0()
+        let details = v_flex()
+            .id("update-details")
+            .flex_none()
             .w_full()
+            .max_h(relative(0.65))
             .overflow_y_scroll()
             .items_center()
-            .px(px(24.))
-            .py(px(18.))
-            .gap(px(12.))
-            .child(div().flex_none().child(illustration::illustration(self.art.clone(), scene, 456., 240.)))
-            .child(div().text_xl().font_weight(FontWeight::BOLD).text_center().child(title))
+            .gap(px(8.))
+            .child(div().flex_none().text_xl().font_weight(FontWeight::BOLD).text_center().child(title))
             .child(div().max_w(px(560.)).text_sm().text_color(color(theme::TEXT_SOFT)).text_center().child(body))
             .when_some(progress, |d, pct| {
                 d.child(
@@ -601,13 +598,6 @@ impl Studio {
                 d.child(div().max_w(px(560.)).text_xs().text_color(color(theme::TEXT_DIM)).text_center().child(n))
             })
             .when_some(access_row, |d, row| d.child(div().w(px(520.)).child(row)))
-            .child(
-                h_flex()
-                    .gap(px(10.))
-                    .pt(px(4.))
-                    .when_some(main, |d, (action, label, primary)| d.child(button(action, label, primary)))
-                    .children(rest.into_iter().map(|(a, l, p)| button(a, l, p))),
-            )
             .when(by_hand, |d| {
                 d.child(
                     div()
@@ -620,6 +610,34 @@ impl Studio {
                             "No luck with the reset button? Press m to open the folder with the firmware \
                              file, and drag it onto the keyboard's drive yourself.",
                         ),
+                )
+            });
+        let content = v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .items_center()
+            .px(px(24.))
+            .py(px(10.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .max_h(px(240.))
+                    .w_full()
+                    .max_w(px(456.))
+                    .overflow_hidden()
+                    .child(illustration::illustration(self.art.clone(), scene)),
+            )
+            .child(details)
+            .when_some(main, |d, (action, label, primary)| {
+                d.child(
+                    h_flex()
+                        .flex_none()
+                        .gap(px(10.))
+                        .child(button(action, label, primary))
+                        .children(rest.into_iter().map(|(a, l, p)| button(a, l, p))),
                 )
             });
         let log = self.log.iter().rev().take(5).rev().map(|(time, text)| {
@@ -666,9 +684,9 @@ impl Studio {
                                 theme::TEXT_DIM,
                                 v_flex().flex_1().min_h_0().overflow_hidden().justify_end().px(px(14.)).py(px(8.)).children(log),
                             )
-                            .flex_basis(px(132.))
-                            .flex_shrink_1()
-                            .min_h_0(),
+                            .flex_basis(relative(0.22))
+                            .max_h(px(132.))
+                            .min_h(px(48.)),
                         ),
                 )
                 .into_any_element(),

@@ -139,8 +139,10 @@ impl Shell {
         let events = cx.subscribe_in(&assistant, window, |this, _, event, window, cx| match event {
             AgentEvent::Restart => this.restart(cx),
             AgentEvent::Closed => {
-                if let Some(Screen::Studio(studio)) = &this.screen {
-                    studio.update(cx, |s, cx| s.focus_editor(window, cx));
+                match &this.screen {
+                    Some(Screen::Studio(studio)) => studio.update(cx, |s, cx| s.focus_editor(window, cx)),
+                    Some(Screen::Welcome(welcome)) => welcome.update(cx, |w, cx| w.focus_page(window, cx)),
+                    None => {}
                 }
                 cx.notify();
             }

@@ -274,6 +274,15 @@ impl Welcome {
         if same { self.firmware.take().map(|(_, firmware)| firmware) } else { None }
     }
 
+    /// Return keyboard input to the current setup or chooser page.
+    pub fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.page, Page::Step(Step::Keymap)) && self.source == Source::GitHub {
+            self.address.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     fn chosen_path(&self) -> Option<PathBuf> {
         self.keyboards.get(self.selected).map(|k| k.keymap.clone())
     }
@@ -791,7 +800,7 @@ impl Welcome {
         let visual = self
             .setup_half
             .as_ref()
-            .map(|art| illustration::illustration(art.clone(), Scene::Download, 320., 190.));
+            .map(|art| div().w(px(320.)).h(px(190.)).child(illustration::illustration(art.clone(), Scene::Download)));
         let body = v_flex()
             .w_full()
             .items_center()
@@ -833,8 +842,7 @@ impl Welcome {
             ),
             Step::Shape => (
                 "Does this look like your keyboard?",
-                "Count the keys and look at the shape. Letters in odd places are fine: you can change them in a \
-                 minute.",
+                "Check the shape and number of keys. You can change the letters later.",
             ),
             Step::Tools => (
                 "Getting things ready",
@@ -848,13 +856,18 @@ impl Welcome {
             Step::Shape => self.shape_step(cx),
             Step::Tools => self.tools_step(cx),
         };
+        let shape_step = step == Step::Shape;
+        let content = div()
+            .when(shape_step, |d| d.flex_1().min_h(px(68.)))
+            .when(!shape_step, |d| d.flex_none().pt(px(12.)))
+            .child(content);
         let page = v_flex()
             .flex_1()
             .min_h_0()
             .w_full()
             .px(px(40.))
-            .pt(px(24.))
-            .pb(px(14.))
+            .pt(px(if shape_step { 12. } else { 24. }))
+            .pb(px(if shape_step { 8. } else { 14. }))
             .gap(px(10.))
             .child(
                 v_flex()
@@ -865,7 +878,7 @@ impl Welcome {
                     .gap(px(8.))
                     .child(div().flex_none().text_2xl().font_weight(FontWeight::BOLD).child(title))
                     .child(div().flex_none().max_w(px(760.)).text_color(color(theme::TEXT_SOFT)).child(lead))
-                    .child(div().flex_none().pt(px(12.)).child(content))
+                    .child(content)
                     .when_some(self.message.clone(), |d, m| {
                         d.child(div().flex_none().text_sm().text_color(color(theme::RED)).child(m))
                     }),
@@ -1152,10 +1165,10 @@ impl Welcome {
                     font: font(theme::FONT),
                 };
                 v_flex()
-                    .w_full()
-                    .gap(px(6.))
+                    .size_full()
+                    .gap(px(4.))
                     .child(
-                        div().w_full().h(px(270.)).child(
+                        div().w_full().flex_1().min_h_0().max_h(px(270.)).child(
                             canvas(
                                 |_, _, _| {},
                                 move |bounds, _, window, cx| {
@@ -1165,7 +1178,7 @@ impl Welcome {
                             .size_full(),
                         ),
                     )
-                    .child(div().text_sm().text_color(color(theme::TEXT_DIM)).text_center().child(about))
+                    .child(div().flex_none().text_sm().text_color(color(theme::TEXT_DIM)).text_center().child(about))
                     .into_any_element()
             }
             None => div().child("No keymap chosen yet.").into_any_element(),
