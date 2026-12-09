@@ -214,7 +214,12 @@ checkboxes and dialogs match. Keys are drawn as key caps, not text.
   the app reopens the last keymap (`$XDG_CONFIG_HOME/zmk-keymap-studio/settings.json`,
   which also keeps the two firmware checkboxes and chosen layout files). If
   nothing was ever opened here, the **setup** runs; if the last keymap no
-  longer loads, the **chooser** shows why.
+  longer loads, the **chooser** shows why. The first launch into setup opens
+  with the violet ALI bitmap wings and a quiet, drifting ASCII field. After
+  about 2.4 seconds it goes to Welcome. Enter, Escape, or **Skip intro**
+  continues immediately. With reduced motion the field stays still. A
+  `first-launch` marker beside the settings file records the visit even if
+  the window closes before a keymap is chosen.
 - **Setup** (`welcome.rs`, also `:setup` and the chooser's "Set up step by
   step"): one step at a time, with a checklist on the left, a help box for
   what usually goes wrong, and nothing written to the keyboard.
@@ -403,6 +408,7 @@ On the welcome screens the file holds `{"screen": "welcome", "switching",
 "page": {"name": "choose"} | {"name": "setup", "keymap", "update"} (the
 download page) | {"name": "intro" | "plug" | "keymap" | "shape" | "tools"}
 (setup steps), "message", "connected": ["Corne"], "window"}`.
+The first-launch splash reports `{"screen": "splash", "window": ...}`.
 `scripts/xharness.py start -` starts the app without a keymap.
 
 ## The assistant pane

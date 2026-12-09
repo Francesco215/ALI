@@ -35,6 +35,14 @@ fn path() -> PathBuf {
 }
 
 impl Settings {
+    /// Only the first window starting setup should show the splash, even if
+    /// setup is closed before a keymap is chosen.
+    pub fn claim_first_launch() -> bool {
+        let marker = path().with_file_name("first-launch");
+        let Some(dir) = marker.parent() else { return false };
+        std::fs::create_dir_all(dir).is_ok() && std::fs::File::create_new(marker).is_ok()
+    }
+
     pub fn load() -> Settings {
         std::fs::read_to_string(path())
             .ok()

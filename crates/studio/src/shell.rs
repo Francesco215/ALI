@@ -176,7 +176,11 @@ impl Shell {
         match start {
             Start::Keymap { path, loaded } => shell.show_studio(path, loaded, Opening::default(), window, cx),
             Start::Welcome { message, first_run } => {
-                let start = if first_run { welcome::Start::Wizard } else { welcome::Start::Choose };
+                let start = match first_run {
+                    true if Settings::claim_first_launch() => welcome::Start::FirstLaunch,
+                    true => welcome::Start::Wizard,
+                    false => welcome::Start::Choose,
+                };
                 shell.show_welcome(start, false, message, window, cx)
             }
         }

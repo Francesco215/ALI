@@ -31,6 +31,7 @@ use crate::keyboard::{KeyLabel, KeyboardPaint, paint_keyboard};
 use crate::layouts;
 use crate::settings::Settings;
 use crate::shell::{self, Launch};
+use crate::splash;
 use crate::theme::{self, color};
 use crate::tui::{self, Mode, STATUS_HEIGHT, focused_pane, pane};
 
@@ -45,6 +46,8 @@ pub enum WelcomeEvent {
 /// Where the welcome screen starts.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Start {
+    /// The one-time ALI splash before setup.
+    FirstLaunch,
     /// The keyboard chooser.
     Choose,
     /// The step by step setup.
@@ -142,6 +145,7 @@ pub struct Welcome {
     keyboards: Vec<Keyboard>,
     selected: usize,
     page: Page,
+    splash_frame: Option<u8>,
     message: Option<String>,
     focus: FocusHandle,
     debug_state: Option<Rc<DebugStateWriter>>,
@@ -208,11 +212,19 @@ impl Welcome {
             .ok();
         });
         // Watches USB while it is asked for, and the download.
-        let poll = cx.spawn(async move |this, cx| {
+        let poll = cx.spawn_in(window, async move |this, cx| {
             let mut ticks = 0u32;
             loop {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
-                let alive = this.update(cx, |this, cx| {
+                let alive = this.update_in(cx, |this, window, cx| {
+                    if let Some(frame) = &mut this.splash_frame {
+                        *frame += 1;
+                        if *frame == 16 {
+                            this.dismiss_splash(window, cx);
+                        } else if !cx.reduce_motion() {
+                            cx.notify();
+                        }
+                    }
                     if let Some((_, fw)) = &mut this.firmware {
                         if fw.poll().0 {
                             cx.notify();
@@ -243,8 +255,9 @@ impl Welcome {
             selected: 0,
             page: match start {
                 Start::Choose => Page::Choose,
-                Start::Wizard => Page::Step(Step::Intro),
+                Start::FirstLaunch | Start::Wizard => Page::Step(Step::Intro),
             },
+            splash_frame: (start == Start::FirstLaunch).then_some(0),
             message,
             focus,
             debug_state,
@@ -294,6 +307,14 @@ impl Welcome {
         self.message = None;
         self.page = page;
         window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn dismiss_splash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.splash_frame = None;
+        if self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 
@@ -625,6 +646,10 @@ impl Welcome {
 
     fn write_debug_state(&self, window: &Window) {
         let Some(writer) = &self.debug_state else { return };
+        if self.splash_frame.is_some() {
+            writer.write_value(window.bounds(), json!({ "screen": "splash" }));
+            return;
+        }
         let page = match &self.page {
             Page::Choose => json!({ "name": "choose" }),
             Page::Setup { keymap, update } => json!({ "name": "setup", "keymap": keymap, "update": update }),
@@ -1330,6 +1355,26 @@ pub fn tilde(path: &std::path::Path) -> String {
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.write_debug_state(window);
+        if let Some(frame) = self.splash_frame {
+            return v_flex()
+                .size_full()
+                .track_focus(&self.focus)
+                .bg(color(theme::BG_DARK))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "escape" | "enter")
+                    {
+                        cx.stop_propagation();
+                        this.dismiss_splash(window, cx);
+                    }
+                }))
+                .child(TitleBar::new().h(px(STATUS_HEIGHT)))
+                .child(splash::artwork(if cx.reduce_motion() { 0 } else { frame }))
+                .child(h_flex().justify_end().p_2().child(
+                    Button::new("skip-splash").ghost().label("Skip intro")
+                        .on_click(cx.listener(|this, _, window, cx| this.dismiss_splash(window, cx))),
+                ));
+        }
         let (mode, note) = match &self.page {
             Page::Choose => (Mode::Welcome, "your keyboards".to_string()),
             Page::Setup { .. } => (Mode::Setup, "build tools".to_string()),

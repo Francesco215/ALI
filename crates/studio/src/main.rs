@@ -16,6 +16,7 @@ mod layouts;
 mod save;
 mod settings;
 mod shell;
+mod splash;
 mod studio;
 mod theme;
 mod tui;
