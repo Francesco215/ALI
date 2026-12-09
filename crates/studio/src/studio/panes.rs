@@ -65,8 +65,8 @@ impl Studio {
                     .ghost()
                     .xsmall()
                     .label("Assistant")
-                    .tooltip(format!("Claude or Codex ({})", crate::agent::SHORTCUT))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StudioEvent::ToggleAssistant))),
+                    .tooltip(format!("Assistant setup ({})", crate::agent::SHORTCUT))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StudioEvent::OpenAssistant))),
             )
             .child(
                 Button::new("history")

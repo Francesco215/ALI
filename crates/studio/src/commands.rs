@@ -50,7 +50,7 @@ pub const COMMANDS: &[Spec] = &[
     spec("undo", "u", "", "undo the last change"),
     spec("history", "", "", "earlier versions"),
     spec("open", "o", "", "choose another keyboard"),
-    spec("assistant", "ai", "", "ask Claude or Codex"),
+    spec("assistant", "ai", "", "show the assistant setup command"),
     spec("update-app", "", "", "check for an ALI update"),
     spec("doctor", "", "", "check what is working"),
     spec("manual", "", "", "copy the firmware by hand"),

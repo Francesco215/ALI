@@ -2,6 +2,7 @@
 //! hint bar. Keys work like vim: in normal mode they move and run, `enter`
 //! edits the selected key and `:` types a command.
 
+mod assistant;
 mod editor;
 mod firmware_ui;
 mod panes;
@@ -57,7 +58,7 @@ pub enum StudioEvent {
     /// `:setup`: run the first-run setup again.
     Setup,
     /// The top bar's Assistant button.
-    ToggleAssistant,
+    OpenAssistant,
     UpdateApp,
 }
 
@@ -332,10 +333,6 @@ impl Studio {
             AfterPrompt::Setup => cx.emit(StudioEvent::Setup),
             AfterPrompt::Close => self.request_close(window, cx),
         }
-    }
-
-    pub fn path(&self) -> &std::path::Path {
-        &self.path
     }
 
     pub fn capturing(&self) -> bool {
@@ -766,7 +763,7 @@ impl Studio {
         }
         // While a dialog (the unsaved-changes prompt) is open, it gets the
         // keys; while the keyboard chooser is shown, it does.
-        if !self.active || window.has_active_dialog(cx) || crate::agent::has_focus(window, cx) {
+        if !self.active || window.has_active_dialog(cx) {
             return false;
         }
         let ctrl_only = m.control && !m.alt && !m.shift && !m.platform && !m.function;

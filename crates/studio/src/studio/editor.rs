@@ -747,7 +747,7 @@ impl Studio {
             Command::Tour => self.tour = Some(Tour::default()),
             Command::UpdateApp => cx.emit(StudioEvent::UpdateApp),
             Command::Doctor => self.open_doctor(window, cx),
-            Command::Assistant => cx.emit(StudioEvent::ToggleAssistant),
+            Command::Assistant => cx.emit(StudioEvent::OpenAssistant),
             Command::Help => self.open_help(window, cx),
         }
         cx.notify();
@@ -776,10 +776,6 @@ impl Studio {
         use zmk_firmware::toolchain::Readiness;
         let ids = self.fw.usb_ids();
         let port = zmk_firmware::usb::find_port(&ids);
-        let agents: Vec<String> = crate::agent::Agent::ALL
-            .iter()
-            .map(|a| format!("{} {}", a.name(), if a.find().is_some() { "found" } else { "not installed" }))
-            .collect();
         let mut lines: Vec<(&'static str, String)> = vec![("keymap", crate::welcome::tilde(&self.path))];
         match &self.fw.repo {
             Some(repo) => {
@@ -803,7 +799,6 @@ impl Studio {
             let access = if port.accessible { "allowed" } else { "needs permission (offered while updating)" };
             lines.push(("restart", access.into()));
         }
-        lines.push(("assistant", agents.join(", ")));
         let view = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, _| {
             let view = view.clone();
