@@ -457,9 +457,8 @@ impl Studio {
         match key.key.as_str() {
             "escape" if !key.modifiers.modified() => self.close_configuration(window, cx),
             "enter"
-                if key.modifiers.control
+                if tui::has_command_modifier(key.modifiers)
                     && !key.modifiers.alt
-                    && !key.modifiers.platform
                     && !key.modifiers.shift =>
             {
                 self.apply_configuration(false, window, cx)

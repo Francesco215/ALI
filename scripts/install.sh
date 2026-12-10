@@ -5,7 +5,8 @@ set -euo pipefail
 main() {
     local mode=${1:-install} name=ALI-x86_64.AppImage id=zmk-keymap-studio
     local base=${XDG_DATA_HOME:-"$HOME/.local/share"}
-    local releases=https://github.com/Francesco215/ALI/releases/latest/download
+    local repo=Francesco215/ALI
+    local releases=https://github.com/$repo/releases/latest/download
     local dir="$base/ali" cli="$HOME/.local/bin/ali"
     local desktop="$base/applications/$id.desktop"
     local digest filename launcher icon icon_file local_dist
@@ -33,8 +34,16 @@ main() {
             cp -- "$local_dist/$1" "$stage/$1"
             return
         fi
-        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --connect-timeout 10 --max-time 180 --retry 2 "$releases/$1" -o "$stage/$1"
+        if curl --fail --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 10 --max-time 180 --retry 2 "$releases/$1" -o "$stage/$1"; then
+            return
+        fi
+        if command -v gh >/dev/null && GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
+            gh release download --repo "github.com/$repo" --pattern "$1" --output "$stage/$1" --clobber; then
+            return
+        fi
+        echo 'Could not download ALI. For private releases, sign in with GitHub CLI or download ALI from GitHub.' >&2
+        return 1
     }
     download "$name.sha256"
     read -r digest filename < "$stage/$name.sha256"

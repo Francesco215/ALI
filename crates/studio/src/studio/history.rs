@@ -448,7 +448,7 @@ impl Studio {
                             .xsmall()
                             .ghost()
                             .icon(IconName::Close)
-                            .tooltip("Close (Ctrl+H)")
+                            .tooltip(tui::shortcut_label("Close (Ctrl+H)"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.toggle_history(window, cx)),
                             ),

@@ -20,6 +20,11 @@ use std::time::Duration;
 
 use crate::Error;
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::{connected, find_port, plugged_in};
+
 /// How the keyboard shows up on USB. ZMK's defaults: 1d50:615e.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsbIds {
@@ -61,6 +66,7 @@ impl UsbIds {
         ids
     }
 
+    #[cfg(target_os = "linux")]
     fn matches(&self, device: &Path) -> bool {
         let read = |name: &str| std::fs::read_to_string(device.join(name)).map(|s| s.trim().to_string()).ok();
         let id = |name: &str| read(name).and_then(|v| u16::from_str_radix(&v, 16).ok());
@@ -78,7 +84,16 @@ pub struct SerialPort {
     pub accessible: bool,
 }
 
+pub(crate) fn open_serial(tty: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
+        .open(tty)
+}
+
 /// The keyboard's serial port, when it is plugged in.
+#[cfg(target_os = "linux")]
 pub fn find_port(ids: &UsbIds) -> Option<SerialPort> {
     let entries = std::fs::read_dir("/sys/class/tty").ok()?;
     let mut names: Vec<String> = entries
@@ -95,27 +110,25 @@ pub fn find_port(ids: &UsbIds) -> Option<SerialPort> {
             return None;
         }
         let tty = PathBuf::from("/dev").join(&name);
-        let accessible = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
-            .open(&tty)
-            .is_ok();
+        let accessible = open_serial(&tty).is_ok();
         Some(SerialPort { tty, accessible })
     })
 }
 
 /// Whether the keyboard (either half) is plugged in over USB.
+#[cfg(target_os = "linux")]
 pub fn plugged_in(ids: &UsbIds) -> bool {
     let Ok(entries) = std::fs::read_dir("/sys/bus/usb/devices") else { return false };
     entries.flatten().any(|e| ids.matches(&e.path()))
 }
 
 /// The names ("Corne") of the plugged-in devices matching `ids`.
+#[cfg(target_os = "linux")]
 pub fn connected(ids: &UsbIds) -> Vec<String> {
     names_in(Path::new("/sys/bus/usb/devices"), ids)
 }
 
+#[cfg(target_os = "linux")]
 fn names_in(devices: &Path, ids: &UsbIds) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(devices) else { return Vec::new() };
     let mut names: Vec<String> = entries
@@ -137,11 +150,7 @@ fn names_in(devices: &Path, ids: &UsbIds) -> Vec<String> {
 /// module doc). Returns once the request is sent; the keyboard goes away a
 /// moment later, if its firmware has the module.
 pub fn restart_to_bootloader(tty: &Path) -> Result<(), Error> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
-        .open(tty)
+    let file = open_serial(tty)
         .map_err(|e| Error::new(format!("cannot open {}: {e}", tty.display())))?;
     let fd = file.as_raw_fd();
     let set_speed = |speed: libc::speed_t| -> std::io::Result<()> {
@@ -210,6 +219,7 @@ pub fn install_access_command(rule_file: &Path) -> Command {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn plugged_keyboards_are_named() {
         let root = std::env::temp_dir().join(format!("studio-usb-{}", std::process::id()));
@@ -255,7 +265,7 @@ mod tests {
             let (mut master, mut slave) = (0, 0);
             let mut name = [0 as libc::c_char; 128];
             assert_eq!(
-                libc::openpty(&mut master, &mut slave, name.as_mut_ptr(), std::ptr::null(), std::ptr::null()),
+                libc::openpty(&mut master, &mut slave, name.as_mut_ptr(), std::ptr::null_mut(), std::ptr::null_mut()),
                 0
             );
             let path = std::ffi::CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned();

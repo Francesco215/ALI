@@ -733,7 +733,7 @@ impl Studio {
 
     /// Close the window as the title bar's close button, Ctrl+W and Ctrl+Q
     /// do: through `should_close`, so unsaved edits are asked about first.
-    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.should_close(window, cx) {
             self.closing = true;
             window.remove_window();
@@ -833,11 +833,11 @@ impl Studio {
         if self.configuration.is_some() {
             return self.configuration_keystroke(keystroke, window, cx);
         }
-        let ctrl_only = m.control && !m.alt && !m.shift && !m.platform && !m.function;
+        let command_only = tui::has_command_modifier(m) && !m.alt && !m.shift && !m.function;
         // The update screen is up: it takes the keys (closing the window
         // still works).
         if self.fw.flow {
-            if ctrl_only && (key == "w" || key == "q") {
+            if command_only && (key == "w" || key == "q") {
                 self.request_close(window, cx);
             } else if !m.modified() {
                 self.sheet_keystroke(key, window, cx);
@@ -872,7 +872,7 @@ impl Studio {
             return false;
         }
 
-        if ctrl_only {
+        if command_only {
             match key {
                 "s" => {
                     self.save(cx);

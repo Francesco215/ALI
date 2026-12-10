@@ -20,6 +20,9 @@ use crate::firmware::Firmware;
 use crate::studio::{Studio, StudioEvent, StudioOptions};
 use crate::welcome::{self, Welcome, WelcomeEvent};
 
+#[cfg(target_os = "macos")]
+gpui_kit::actions!(ali, [CheckForUpdates, OpenReleases, QuitAli]);
+
 /// What every keymap opened in this window shares.
 #[derive(Clone, Default)]
 pub struct Launch {
@@ -74,7 +77,8 @@ fn load_with_selection(path: &Path, launch: &Launch, selection: Option<PhysicalL
     let layout = &resolved.layout;
     let mut status = format!("Loaded {} layers, {} keys ({})", keymap.layers().len(), layout.keys.len(), layout.name);
     let mismatched = keymap.layers().iter().find(|l| l.bindings.len() != layout.keys.len());
-    let show_status = mismatched.is_some() || !resolved.is_real() || resolved.note.is_some();
+    let imported = path.starts_with(crate::settings::config_dir().join("imported-keymaps"));
+    let show_status = imported || mismatched.is_some() || !resolved.is_real() || resolved.note.is_some();
     if let Some(layer) = mismatched {
         status = format!(
             "Warning: layer {} has {} bindings but the layout has {} keys",
@@ -91,6 +95,9 @@ fn load_with_selection(path: &Path, launch: &Launch, selection: Option<PhysicalL
     }
     if let Some(note) = &resolved.note {
         status = format!("{status} ({note})");
+    }
+    if imported {
+        status = format!("Local copy of your keyboard's keymap. {status}");
     }
     let upgrade = (!resolved.download.is_empty()).then(|| Upgrade { request, wanted: resolved.download.clone() });
     Ok(Loaded { fallback_grid: !resolved.is_real(), keymap, layout: resolved.layout, status, show_status, upgrade })
@@ -153,6 +160,8 @@ pub struct Shell {
     checking_update: bool,
     report_update: bool,
     update_ready: bool,
+    #[cfg(target_os = "macos")]
+    update_message: Option<String>,
     debug_state: Option<Rc<DebugStateWriter>>,
     screen: Option<Screen>,
     /// The keymap that was open when Ctrl+O showed the chooser; back to
@@ -165,6 +174,21 @@ pub struct Shell {
 }
 
 impl Shell {
+    #[cfg(target_os = "macos")]
+    pub fn install_menu(cx: &mut App) {
+        // ALI has one window. Closing it must fully exit so reopening can run
+        // the newly installed bundle.
+        cx.set_quit_mode(QuitMode::LastWindowClosed);
+        cx.bind_keys([KeyBinding::new("cmd-q", QuitAli, None)]);
+        cx.on_action(|_: &OpenReleases, cx| cx.open_url(crate::app_update::RELEASES));
+        cx.set_menus([Menu::new("ALI").items([
+            MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::action("Releases on GitHub", OpenReleases),
+            MenuItem::separator(),
+            MenuItem::action("Quit ALI", QuitAli),
+        ])]);
+    }
+
     pub fn new(start: Start, launch: Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (assistant, requests) = match Bridge::start() {
             Ok((bridge, mut requests)) => {
@@ -250,6 +274,8 @@ impl Shell {
             checking_update: false,
             report_update: false,
             update_ready: false,
+            #[cfg(target_os = "macos")]
+            update_message: None,
             screen: None,
             previous: None,
             _subscription: None,
@@ -283,16 +309,26 @@ impl Shell {
         state
     }
 
-    fn update_status(&self, message: String, cx: &mut Context<Self>) {
+    #[cfg(not(target_os = "macos"))]
+    fn update_status(&mut self, message: String, cx: &mut Context<Self>) {
         if let Some(Screen::Studio(studio)) = &self.screen {
             studio.update(cx, |studio, cx| studio.say(message, cx));
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn update_status(&mut self, message: String, cx: &mut Context<Self>) {
+        self.update_message = Some(message);
+        cx.notify();
+    }
+
     fn check_update(&mut self, manual: bool, cx: &mut Context<Self>) {
         if manual {
             if !crate::app_update::managed() {
+                #[cfg(not(target_os = "macos"))]
                 self.update_status("Use the ALI installer to enable in-app updates for this copy.".into(), cx);
+                #[cfg(target_os = "macos")]
+                self.update_status("Move ALI to Applications to get updates in the app, or open Releases on GitHub from the ALI menu.".into(), cx);
                 return;
             }
             if self.update_ready {
@@ -310,7 +346,13 @@ impl Shell {
                 this.checking_update = false;
                 let report = std::mem::take(&mut this.report_update);
                 match result {
-                    Ok(true) => this.update_ready = true,
+                    Ok(true) => {
+                        this.update_ready = true;
+                        #[cfg(target_os = "macos")]
+                        {
+                            this.update_message = None;
+                        }
+                    }
                     Ok(false) if report => this.update_status("ALI is up to date.".into(), cx),
                     Err(message) if report => this.update_status(message, cx),
                     _ => {}
@@ -434,13 +476,43 @@ impl Render for Shell {
             Some(Screen::Studio(s)) => Some(s.clone().into_any_element()),
             None => None,
         };
-        gpui_kit::component::v_flex()
+        let shell = gpui_kit::component::v_flex()
             .size_full()
             .text_sm()
             .child(div().flex_1().min_h_0().w_full().children(child))
             .when(self.update_ready, |shell| shell.child(div().px_3().py_1()
                 .bg(crate::theme::color(crate::theme::BG_DARK))
                 .text_color(crate::theme::color(crate::theme::TEXT))
-                .child("ALI update ready. Reopen the app when you’re ready.")))
+                .child("ALI update ready. Reopen the app when you’re ready.")));
+        #[cfg(target_os = "macos")]
+        let shell = {
+            use gpui_kit::component::button::ButtonVariants as _;
+
+            shell
+                .on_action(_cx.listener(|this, _: &CheckForUpdates, _, cx| this.check_update(true, cx)))
+                .on_action(_cx.listener(|this, _: &QuitAli, window, cx| {
+                    let studio = match &this.screen {
+                        Some(Screen::Studio(studio)) => Some(studio),
+                        _ => this.previous.as_ref(),
+                    };
+                    if let Some(studio) = studio {
+                        studio.update(cx, |studio, cx| studio.request_close(window, cx));
+                    } else {
+                        window.remove_window();
+                    }
+                }))
+                .when_some(self.update_message.clone(), |shell, message| shell.child(
+                    gpui_kit::component::h_flex().px_3().py_1().gap_3().items_center()
+                        .bg(crate::theme::color(crate::theme::BG_DARK))
+                        .text_color(crate::theme::color(crate::theme::TEXT))
+                        .child(div().flex_1().child(message))
+                        .child(crate::tui::button("dismiss-update").ghost().label("Dismiss")
+                            .on_click(_cx.listener(|this, _, _, cx| {
+                                this.update_message = None;
+                                cx.notify();
+                            }))),
+                ))
+        };
+        shell
     }
 }

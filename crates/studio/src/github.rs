@@ -1,7 +1,8 @@
 //! Getting a zmk-config from GitHub (or another git host): a plain clone onto
-//! this computer. Nothing is sent back, and git never asks for anything: a
-//! private repository works only where git is already signed in.
+//! this computer. Git runs without prompts, using the existing Git credentials
+//! or the GitHub CLI sign-in for a GitHub repository.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -78,7 +79,7 @@ pub fn existing_clone(home: &Path, repo: &str, url: &str) -> Option<PathBuf> {
         .map(|name| home.join(name))
         .filter(|folder| folder.join(".git").exists())
         .find(|folder| {
-            let output = Command::new("git").arg("-C").arg(folder).args(["remote", "get-url", "origin"]).output();
+            let output = zmk_firmware::git::command().arg("-C").arg(folder).args(["remote", "get-url", "origin"]).output();
             output.is_ok_and(|o| o.status.success() && identity(&String::from_utf8_lossy(&o.stdout)) == wanted)
         })
 }
@@ -96,7 +97,42 @@ pub fn free_folder(home: &Path, repo: &str) -> PathBuf {
 
 /// Clone `url` into `into`, which must not exist. Blocks: run it off the UI thread.
 pub fn clone(url: &str, into: &Path) -> Result<(), String> {
-    let output = Command::new("git")
+    let output = clone_command(url, into, false).output()
+        .map_err(|e| format!("Could not run git: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    if let Some((https, _)) = repository(url) {
+        // Use the CLI's existing sign-in only for github.com. Git passes
+        // credentials directly to its helper and keeps the remote URL clean.
+        if clone_command(&format!("{https}.git"), into, true).output().is_ok_and(|o| o.status.success()) {
+            return Ok(());
+        }
+    }
+    let error = String::from_utf8_lossy(&output.stderr);
+    if error.contains("Authentication failed") || ["terminal prompts disabled", "could not read Username", "Permission denied", "not found"]
+        .iter().any(|s| error.contains(s))
+    {
+        Err("Couldn't open that repository. Check the address and whether your GitHub CLI account has access.".into())
+    } else {
+        Err(format!("Couldn't get it: {}", error.lines().last().unwrap_or("git failed").trim()))
+    }
+}
+
+fn clone_command(url: &str, into: &Path, github_login: bool) -> Command {
+    let mut command = zmk_firmware::git::command();
+    if github_login {
+        command.args([
+            "-c", "credential.https://github.com.helper=",
+            "-c", "credential.https://github.com.helper=!gh auth git-credential",
+        ]).env("GH_PROMPT_DISABLED", "1");
+        if cfg!(target_os = "macos") {
+            let mut path = std::env::var_os("PATH").unwrap_or_else(OsString::new);
+            path.push(":/opt/homebrew/bin:/usr/local/bin");
+            command.env("PATH", path);
+        }
+    }
+    command
         .args(["clone", "--quiet", "--", url])
         .arg(into)
         // No password prompts: fail instead of waiting for input nobody sees.
@@ -104,25 +140,8 @@ pub fn clone(url: &str, into: &Path) -> Result<(), String> {
         .env("GIT_ASKPASS", "")
         .env("SSH_ASKPASS", "")
         .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Could not run git: {e}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let error = String::from_utf8_lossy(&output.stderr);
-    if error.contains("Authentication failed") {
-        return Err("The repository rejected your sign-in. Check your Git credentials and try again.".into());
-    }
-    let private = ["terminal prompts disabled", "could not read Username", "Permission denied", "not found"]
-        .iter()
-        .any(|s| error.contains(s));
-    Err(if private {
-        "Couldn't open it. Check the address; a private repository needs git to be signed in on this computer."
-            .into()
-    } else {
-        format!("Couldn't get it: {}", error.lines().last().unwrap_or("git failed").trim())
-    })
+        .stdin(Stdio::null());
+    command
 }
 
 #[cfg(test)]

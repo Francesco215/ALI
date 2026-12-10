@@ -1,6 +1,13 @@
-//! Updates belong to the per-user installation. Portable copies keep their own update flow.
+//! Updates for the managed Linux AppImage and the installed macOS app.
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(target_os = "macos")]
+pub use macos::{check, managed, RELEASES};
 
 use std::path::PathBuf;
+#[cfg(not(target_os = "macos"))]
 use std::process::{Command, Stdio};
 
 /// The outer AppImage, including when started through the `ali` symlink.
@@ -13,6 +20,7 @@ pub fn image() -> Option<PathBuf> {
     PathBuf::from(std::env::var_os("APPIMAGE")?).canonicalize().ok()
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn managed() -> bool {
     let Some(image) = image() else { return false };
     let data = std::env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()).map(PathBuf::from)
@@ -20,6 +28,7 @@ pub fn managed() -> bool {
     data.and_then(|p| p.join("ali/ALI-x86_64.AppImage").canonicalize().ok()).as_ref() == Some(&image)
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn check() -> Result<bool, String> {
     let result = Command::new("bash")
         .args(["-c", include_str!("../../../scripts/install.sh"), "ali-installer", "--update"])

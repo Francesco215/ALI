@@ -33,12 +33,16 @@ impl Default for Settings {
     }
 }
 
-fn path() -> PathBuf {
+pub(crate) fn config_dir() -> PathBuf {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-    config.join("zmk-keymap-studio/settings.json")
+    config.join("zmk-keymap-studio")
+}
+
+fn path() -> PathBuf {
+    config_dir().join("settings.json")
 }
 
 impl Settings {

@@ -1,6 +1,6 @@
 //! The screens before the editor. On a first run (and `:setup`), a setup
-//! that goes one step at a time: plug in the keyboard, find its keymap,
-//! check the shape, get the building tools, then into the editor with the
+//! that opens a config or connects to a keyboard over USB. For a config,
+//! check the shape, get the building tools, then go into the editor with the
 //! first steps shown. Otherwise the keyboard chooser (Ctrl+O), with the
 //! download offered for a keyboard that needs it.
 
@@ -37,6 +37,7 @@ use crate::theme::{self, color};
 use crate::tui::{self, Mode, STATUS_HEIGHT, pane};
 
 mod gallery;
+mod device;
 use gallery::ShapeGallery;
 
 pub enum WelcomeEvent {
@@ -70,6 +71,7 @@ enum Page {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Step {
     Plug,
+    Device,
     Keymap,
     Shape,
     Gallery,
@@ -79,7 +81,7 @@ enum Step {
 impl Step {
     fn number(self) -> usize {
         match self {
-            Step::Plug => 1,
+            Step::Plug | Step::Device => 1,
             Step::Gallery | Step::Shape | Step::Keymap => 2,
             Step::Tools => 3,
         }
@@ -88,6 +90,7 @@ impl Step {
     fn name(self) -> &'static str {
         match self {
             Step::Plug => "plug",
+            Step::Device => "device",
             Step::Keymap => "keymap",
             Step::Shape => "shape",
             Step::Gallery => "gallery",
@@ -135,8 +138,6 @@ pub struct Welcome {
     setup_half: Option<Rc<Art>>,
     /// The ZMK keyboards on USB, by name.
     connected: Vec<String>,
-    /// A keyboard waiting to be written (in its bootloader) is on USB.
-    updating_drive: bool,
     source: Source,
     address: Entity<InputState>,
     gallery: ShapeGallery,
@@ -150,7 +151,8 @@ pub struct Welcome {
     /// editor.
     firmware: Option<(PathBuf, Firmware)>,
     catalog: KeycodeCatalog,
-    _scan: Task<()>,
+    _scan: Option<Task<()>>,
+    _device: Option<Task<()>>,
     _poll: Task<()>,
     _layout: Option<Task<()>>,
     _clone: Option<Task<()>>,
@@ -181,16 +183,10 @@ impl Welcome {
                     (found, layouts)
                 })
                 .await;
-            this.update_in(cx, |this, window, cx| {
+            this.update_in(cx, |this, _, cx| {
                 this.pictures = layouts.iter().map(|l| l.as_ref().map(|l| Rc::new(Art::picture(l)))).collect();
                 this.keyboards = found;
                 this.scanning = false;
-                if this.keyboards.is_empty() {
-                    this.source = Source::GitHub;
-                }
-                if matches!(this.page, Page::Step(Step::Shape)) && this.preview.is_none() {
-                    this.identify_keyboard(window, cx);
-                }
                 cx.notify();
             })
             .ok();
@@ -214,11 +210,11 @@ impl Welcome {
                             cx.notify();
                         }
                     }
-                    if ticks % 6 == 0 && this.splash_frame.is_none() && matches!(this.page, Page::Step(Step::Plug)) {
-                        let was_found = !this.connected.is_empty() || this.updating_drive;
+                    if ticks % 6 == 0 && this.splash_frame.is_none() && matches!(this.page, Page::Step(Step::Device)) {
+                        let was_found = !this.connected.is_empty();
                         this.look_for_keyboard(cx);
-                        if !was_found && (!this.connected.is_empty() || this.updating_drive) {
-                            this.identify_keyboard(window, cx);
+                        if !was_found && !this.connected.is_empty() && this._device.is_none() {
+                            this.open_from_device(window, cx);
                         }
                     }
                 });
@@ -247,10 +243,10 @@ impl Welcome {
                 cx.stop_propagation();
             }
         });
-        let address = cx.new(|cx| InputState::new(window, cx).placeholder("github.com/you/zmk-config"));
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("Folder path or GitHub URL"));
         let subscription = cx.subscribe_in(&address, window, |this, _, event, window, cx| {
             match event {
-                InputEvent::PressEnter { .. } => this.fetch(window, cx),
+                InputEvent::PressEnter { .. } => this.submit_address(window, cx),
                 InputEvent::Change => {
                     this.open_after_clone = false;
                     this.clone_error = None;
@@ -282,7 +278,6 @@ impl Welcome {
             )),
             setup_half: None,
             connected: Vec::new(),
-            updating_drive: false,
             source: Source::Computer,
             address,
             gallery,
@@ -294,7 +289,8 @@ impl Welcome {
             preview: None,
             firmware: None,
             catalog: KeycodeCatalog::bundled(),
-            _scan: scan,
+            _scan: Some(scan),
+            _device: None,
             _poll: poll,
             _layout: None,
             _clone: None,
@@ -347,25 +343,33 @@ impl Welcome {
         self.go(Page::Step(step), window, cx);
     }
 
-    fn identify_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scanning {
-            self.step(Step::Shape, window, cx);
-            return;
-        }
-        self.step(Step::Keymap, window, cx);
-        if self.keyboards.len() == 1 {
-            self.continue_selected(window, cx);
+    fn look_for_keyboard(&mut self, cx: &mut Context<Self>) {
+        let connected = zmk_firmware::usb::connected(&UsbIds::default());
+        if connected != self.connected {
+            self.connected = connected;
+            cx.notify();
         }
     }
 
-    fn look_for_keyboard(&mut self, cx: &mut Context<Self>) {
-        let connected = zmk_firmware::usb::connected(&UsbIds::default());
-        let drive = zmk_firmware::flash::bootloader_present();
-        if connected != self.connected || drive != self.updating_drive {
-            self.connected = connected;
-            self.updating_drive = drive;
-            cx.notify();
+    fn open_from_device(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self._device.is_some() {
+            return;
         }
+        self.step(Step::Device, window, cx);
+        self.look_for_keyboard(cx);
+        self._device = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = cx.background_executor().spawn(async { zmk_firmware::studio::read() }).await;
+            this.update_in(cx, |this, _, cx| {
+                this._device = None;
+                if matches!(this.page, Page::Step(Step::Device)) {
+                    match result.map_err(|error| error.message).and_then(device::save) {
+                        Ok(keymap) => cx.emit(WelcomeEvent::Open { keymap, setup: false, tour: false }),
+                        Err(error) => this.message = Some(error),
+                    }
+                    cx.notify();
+                }
+            }).ok();
+        }));
     }
 
     /// Enter, or the green button.
@@ -373,10 +377,14 @@ impl Welcome {
         match self.page.clone() {
             Page::Choose => self.continue_selected(window, cx),
             Page::Setup { keymap, .. } => cx.emit(WelcomeEvent::Open { keymap, setup: true, tour: false }),
-            Page::Step(Step::Plug) => self.identify_keyboard(window, cx),
+            Page::Step(Step::Plug) => self.step(Step::Keymap, window, cx),
+            Page::Step(Step::Device) => self.open_from_device(window, cx),
             Page::Step(Step::Keymap) => match self.source {
-                Source::Computer => self.continue_selected(window, cx),
-                Source::GitHub => self.fetch(window, cx),
+                Source::Computer if self.address.read(cx).value().trim().is_empty() && self.chosen_path().is_some() => {
+                    self.continue_selected(window, cx);
+                }
+                Source::Computer => self.submit_address(window, cx),
+                Source::GitHub => self.submit_address(window, cx),
             },
             Page::Step(Step::Gallery) => self.confirm_shape(window, cx),
             Page::Step(Step::Shape) => {
@@ -395,6 +403,10 @@ impl Welcome {
                 if self.switching {
                     cx.emit(WelcomeEvent::Cancel);
                 }
+            }
+            Page::Step(Step::Device) => {
+                self._device = None;
+                self.step(Step::Plug, window, cx);
             }
             Page::Step(Step::Shape | Step::Keymap) => self.step(Step::Plug, window, cx),
             Page::Step(Step::Gallery | Step::Tools) => self.step(Step::Shape, window, cx),
@@ -585,12 +597,61 @@ impl Welcome {
 
     /// A file or folder from the picker.
     fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let keymap = discover::keymap_for(&path).ok_or_else(|| format!(
-            "No keymap in {}. Choose your zmk-config folder, or a .keymap file.",
-            path.display()
-        ))?;
-        self.choose(keymap, window, cx);
+        if let Some(keymap) = discover::keymap_for(&path) {
+            self.choose(keymap, window, cx);
+            return Ok(());
+        }
+        if !path.is_dir() {
+            return Err(format!("Couldn't open {}. Choose a folder or a .keymap file.", tilde(&path)));
+        }
+        self.set_source(Source::Computer, window, cx);
+        self.message = None;
+        self.scanning = true;
+        self._scan = Some(cx.spawn_in(window, async move |this, cx| {
+            let folder = path.clone();
+            let found = cx.background_executor().spawn(async move { discover::find_keyboards(&[folder]) }).await;
+            this.update_in(cx, |this, window, cx| {
+                this.scanning = false;
+                if matches!(this.page, Page::Choose | Page::Step(Step::Keymap)) {
+                    match found.as_slice() {
+                        [] => this.message = Some(format!("No keyboard configs found in {}.", tilde(&path))),
+                        [keyboard] => this.choose(keyboard.keymap.clone(), window, cx),
+                        _ => {
+                            this.pictures = vec![None; found.len()];
+                            this.keyboards = found;
+                            this.selected = 0;
+                            this.address.update(cx, |input, cx| input.set_value("", window, cx));
+                            window.focus(&this.focus, cx);
+                        }
+                    }
+                    cx.notify();
+                }
+            }).ok();
+        }));
+        cx.notify();
         Ok(())
+    }
+
+    fn submit_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.address.read(cx).value().to_string();
+        let value = value.trim();
+        if value.is_empty() {
+            self.browse(window, cx);
+            return;
+        }
+        let path = value.strip_prefix("~/")
+            .and_then(|rest| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(rest)))
+            .unwrap_or_else(|| PathBuf::from(value));
+        if path.is_absolute() || value.starts_with('.') || path.exists() {
+            self.set_source(Source::Computer, window, cx);
+            if let Err(message) = self.open_path(path, window, cx) {
+                self.message = Some(message);
+                cx.notify();
+            }
+        } else {
+            self.set_source(Source::GitHub, window, cx);
+            self.fetch(window, cx);
+        }
     }
 
     /// Clone the typed repository into the home folder and open its keymap.
@@ -681,7 +742,7 @@ impl Welcome {
             }
             return;
         }
-        if m.modified() && !(m.control && key == "o") {
+        if m.modified() && !(tui::has_command_modifier(m) && key == "o") {
             return;
         }
         // A focused button presses itself on Enter; it must not also move on.
@@ -806,7 +867,7 @@ impl Welcome {
                 .text_sm()
                 .text_color(color(theme::TEXT_DIM))
                 .child(
-                    "No keymap found on this computer.",
+                    if cfg!(target_os = "macos") { "No keymap selected." } else { "No keymap found on this computer." },
                 )
                 .into_any_element();
         }
@@ -946,14 +1007,15 @@ impl Welcome {
     /// One step: its title, a sentence, what it asks, and back / continue.
     fn render_step(&self, step: Step, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (title, (content, buttons)) = match step {
-            Step::Plug => ("Connect your keyboard", self.plug_step(cx)),
-            Step::Keymap => ("Where are your key settings?", self.keymap_step(cx)),
-            Step::Shape if self.preview.is_none() => ("Looking for key settings on this computer…", self.shape_step(cx)),
+            Step::Plug => ("Do you have your keyboard config?", self.plug_step(cx)),
+            Step::Device => ("Connect your keyboard", self.device_step(cx)),
+            Step::Keymap => ("Open your keyboard config", self.keymap_step(cx)),
             Step::Shape => ("Does this look like your keyboard?", self.shape_step(cx)),
             Step::Gallery => return self.render_gallery(window, cx),
             Step::Tools => ("Build tools", self.tools_step(cx)),
         };
         let body = v_flex()
+            .id("setup-content")
             .w_full()
             .p_6()
             .gap_4()
@@ -962,30 +1024,59 @@ impl Welcome {
             .when_some(self.message.clone(), |d, m| {
                 d.child(div().text_sm().text_color(color(theme::RED)).child(m))
             })
+            .when(matches!(step, Step::Plug | Step::Keymap), |d| d
+                .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(color(theme::BG_HIGHLIGHT)))
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                let [path] = paths.paths() else {
+                    this.message = Some("Drop one folder or keymap at a time.".into());
+                    cx.notify();
+                    return;
+                };
+                this.step(Step::Keymap, window, cx);
+                this.set_source(Source::Computer, window, cx);
+                if let Err(message) = this.open_path(path.clone(), window, cx) {
+                    this.message = Some(message);
+                    cx.notify();
+                }
+            })))
             .child(buttons);
         centered(pane(format!("Setup · {} of 3", step.number()), theme::GREEN, body)
             .w(rems(42.5)).max_w(relative(0.96)))
     }
 
     fn plug_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
-        let found = !self.connected.is_empty() || self.updating_drive;
+        let content = tui::screen_text("A config can be a folder on your computer, a .keymap file, or a GitHub repository.");
+        let buttons = h_flex().flex_wrap().gap_3()
+            .when(self.switching, |row| row.child(tui::button("cancel").ghost().label("Cancel")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Cancel)))))
+            .child(div().flex_1())
+            .child(tui::button("keyboard-only").label("I just have the keyboard")
+                .on_click(cx.listener(|this, _, window, cx| this.open_from_device(window, cx))))
+            .child(self.primary("I have a config", cx));
+        (content.into_any_element(), buttons)
+    }
+
+    fn device_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
+        let found = !self.connected.is_empty();
         let content = v_flex()
             .items_center()
             .gap(px(14.))
             .child(div().w(px(250.)).max_w_full().h(px(134.))
                 .child(illustration::connection_picture(self.connection_art.clone(), found)))
-            .child(div().w_full().text_color(color(theme::TEXT_SOFT)).child(tui::screen_text(if found {
-            "Keyboard connected."
-        } else {
-            "Looking for your keyboard over USB. Connect it with a data cable, using the left half for a split keyboard."
-        })));
+            .child(div().w_full().text_color(color(theme::TEXT_SOFT)).child(tui::screen_text(
+                "Use a USB data cable. For a split keyboard, connect the main half."
+            )))
+            .when(self._device.is_some(), |d| d.child(h_flex().gap_2().items_center()
+                .child(Spinner::new().xsmall()).child("Connecting…")));
         let buttons = h_flex().flex_wrap().gap(px(8.))
-            .when(self.switching, |d| d.child(tui::button("cancel").ghost().label("Cancel")
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Cancel)))))
-            .child(tui::button("skip").ghost().label("Skip setup")
-                .on_click(cx.listener(|this, _, window, cx| this.go(Page::Choose, window, cx))))
+            .child(self.back_button(cx))
             .child(div().flex_1())
-            .child(self.primary(if found { "Continue ⏎" } else { "Choose manually ⏎" }, cx));
+            .child(tui::button("device-use-config").ghost().label("Open a config")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this._device = None;
+                    this.step(Step::Keymap, window, cx);
+                })))
+            .child(self.primary("Try again", cx).disabled(self._device.is_some()));
         (content.into_any_element(), buttons)
     }
 
@@ -1038,12 +1129,14 @@ impl Welcome {
                 .w_full()
                 .max_w(px(760.))
                 .gap(px(6.))
-                .child(self.keyboard_rows(cx))
+                .child(tui::input(&self.address).id("config-address").aria_label("Folder path or GitHub URL"))
+                .child(div().text_sm().text_color(color(theme::TEXT_DIM)).child("Drop a folder or .keymap file here, or paste its path or GitHub URL."))
+                .when(self.scanning || !self.keyboards.is_empty(), |d| d.child(self.keyboard_rows(cx)))
                 .child(
                     h_flex().child(
                         tui::button("browse")
                             .ghost()
-                            .label("o · choose a folder or file…")
+                            .label("Browse files…")
                             .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
                     ),
                 )
@@ -1069,7 +1162,7 @@ impl Welcome {
         };
         let content = v_flex().w_full().gap(px(14.)).child(choices).child(below);
         let (label, disabled) = match self.source {
-            Source::Computer => ("Use this ⏎", self.keyboards.is_empty()),
+            Source::Computer => ("Open ⏎", false),
             Source::GitHub => ("Get it ⏎", self.cloning),
         };
         let buttons = h_flex()
@@ -1310,7 +1403,7 @@ impl Render for Welcome {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.on_key(event, window, cx)))
             .bg(color(theme::BG))
             .text_color(color(theme::TEXT))
-            .child(TitleBar::new().h(STATUS_HEIGHT).pl_0().child(status))
+            .child(TitleBar::new().h(STATUS_HEIGHT).when(!cfg!(target_os = "macos"), |bar| bar.pl_0()).child(status))
             .child(page)
             .when(!matches!(self.page, Page::Step(_)), |d| d.child(self.render_hints()))
     }

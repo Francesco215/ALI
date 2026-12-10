@@ -13,6 +13,7 @@ pub mod config;
 pub mod flash;
 pub mod git;
 pub mod state;
+pub mod studio;
 pub mod toolchain;
 pub mod usb;
 

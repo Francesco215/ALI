@@ -12,6 +12,20 @@ use gpui_kit::base::TestTextExt as _;
 
 use crate::theme::{self, color};
 
+/// Keep Control shortcuts working on macOS, including those sent by assistants.
+pub fn has_command_modifier(modifiers: Modifiers) -> bool {
+    (modifiers.control && !modifiers.platform)
+        || (cfg!(target_os = "macos") && modifiers.platform && !modifiers.control)
+}
+
+pub fn shortcut_label(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        text.replace("Ctrl+", "Cmd+").replace("ctrl-", "cmd-")
+    } else {
+        text.to_owned()
+    }
+}
+
 /// Text that appears in ALI's live screen description as well as the window.
 pub fn screen_text(text: impl Into<SharedString>) -> impl IntoElement {
     let text = text.into();
