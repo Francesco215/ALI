@@ -18,6 +18,10 @@ use crate::theme::{self, color};
 use crate::tui;
 
 impl Studio {
+    pub(super) fn reload_history_github(&mut self) {
+        self.history_github = self.repository.as_deref().and_then(github_remote);
+    }
+
     pub(super) fn refresh_git_operation(&mut self, cx: &mut Context<Self>) {
         let Some(repo) = &self.repository else { return };
         let Ok(current) = git::interrupted_operation(repo) else {
@@ -141,6 +145,10 @@ impl Studio {
     }
 }
 
+fn github_remote(repo: &Path) -> Option<(String, String)> {
+    git::remote_urls(repo).iter().find_map(|url| github::repository(url))
+}
+
 pub(super) struct RepositorySettings {
     address: Entity<InputState>,
     remote: RefCell<Option<(String, String)>>,
@@ -151,11 +159,7 @@ impl RepositorySettings {
     pub(super) fn new(repo: &Path, window: &mut Window, cx: &mut App) -> Rc<Self> {
         Rc::new(Self {
             address: cx.new(|cx| InputState::new(window, cx).placeholder("you/zmk-config")),
-            remote: RefCell::new(
-                git::remote_urls(repo)
-                    .iter()
-                    .find_map(|url| github::repository(url)),
-            ),
+            remote: RefCell::new(github_remote(repo)),
             error: RefCell::default(),
         })
     }

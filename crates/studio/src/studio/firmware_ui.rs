@@ -709,7 +709,16 @@ impl Studio {
         let view = cx.entity().downgrade();
         let repository = self.repository.as_ref().map(|repo| (repo.clone(), RepositorySettings::new(repo, window, cx)));
         tui::open_dialog(window, cx, move |dialog, window, cx| {
-            let dialog = dialog.title(tui::screen_text("Keyboard details")).w(rems(35.).to_pixels(window.rem_size()));
+            let closed = view.clone();
+            let dialog = dialog.title(tui::screen_text("Keyboard details")).w(rems(35.).to_pixels(window.rem_size()))
+                .on_close(move |_, _, cx| {
+                    closed.update(cx, |studio, cx| {
+                        if studio.history_open {
+                            studio.reload_history_github();
+                            cx.notify();
+                        }
+                    }).ok();
+                });
             let Some(editor) = view.upgrade() else { return dialog };
             dialog.child(editor.read(cx).render_keyboard_details(&view)
                 .when_some(repository.as_ref(), |body, (repo, settings)| body.child(settings.render(repo))))
