@@ -606,13 +606,11 @@ impl Studio {
                         }),
                 )
             })
-            .when(self.fw.repo.is_some() || self.repository.is_some(), |d| {
-                d.child(
-                    tui::text_action("keyboard-details", "Keyboard", theme::TEXT_SOFT)
-                        .tooltip("Keyboard details and settings")
-                        .on_click(cx.listener(|this, _, window, cx| this.open_keyboard_details(window, cx))),
-                )
-            })
+            .child(
+                tui::text_action("keyboard-details", "Keyboard", theme::TEXT_SOFT)
+                    .tooltip("Keyboard details and settings")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_keyboard_details(window, cx))),
+            )
             .children(self.render_firmware_status(cx))
             .child(
                 tui::text_action("activity", "activity ▾", theme::TEXT_SOFT)

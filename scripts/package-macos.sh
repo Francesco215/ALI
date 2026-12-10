@@ -29,6 +29,15 @@ install -m 644 packaging/macos/Info.plist "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
 
+helper="$contents/Library/LoginItems/ALI Layout Shortcut.app"
+mkdir -p "$helper/Contents/MacOS"
+install -m 644 packaging/macos/layout-shortcut.plist "$helper/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$version" "$helper/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$version" "$helper/Contents/Info.plist"
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+xcrun --sdk macosx swiftc -O -sdk "$sdk" -target "arm64-apple-macos$min_macos" \
+    packaging/macos/layout-shortcut.swift -o "$helper/Contents/MacOS/ali-layout-shortcut"
+
 sips -s format icns "packaging/linux/$bin.png" --out "$resources/ALI.icns" >/dev/null
 licenses=$resources/Licenses
 install -m 644 LICENSE data/LICENSE-ZMK data/fonts/LICENSE-JetBrainsMono "$licenses/"
@@ -44,6 +53,7 @@ if [[ -n ${MACOS_SIGNING_IDENTITY:-} ]]; then
         --key-id "${MACOS_NOTARY_KEY_ID:?App Store Connect API key ID is required}"
         --issuer "${MACOS_NOTARY_ISSUER:?App Store Connect issuer ID is required}"
     )
+    codesign --force "${signing[@]}" "$helper"
     codesign --force "${signing[@]}" "$app"
     ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/notary.zip"
     xcrun notarytool submit "$stage/notary.zip" "${notary[@]}" --wait --output-format json > "$stage/notary.json"
@@ -56,10 +66,11 @@ if [[ -n ${MACOS_SIGNING_IDENTITY:-} ]]; then
     xcrun stapler staple "$app"
     xcrun stapler validate "$app"
 else
+    codesign --force --sign - "$helper"
     codesign --force --sign - "$app"
 fi
 
-codesign --verify --strict "$app"
+codesign --verify --strict --deep "$app"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 (cd "$stage" && shasum -a 256 "$name" > "$name.sha256")
 mkdir -p "$output"

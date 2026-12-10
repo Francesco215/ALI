@@ -15,8 +15,8 @@ const USB_DEVICE: &CStr = c"IOUSBHostDevice";
 const SERIAL_PORT: &CStr = c"IOSerialBSDClient";
 
 /// The keyboard's serial port, when it is plugged in.
-pub fn find_port(ids: &UsbIds) -> Option<SerialPort> {
-    let tty = services(SERIAL_PORT)
+pub(crate) fn find_ports(ids: &UsbIds) -> Vec<SerialPort> {
+    let mut ports: Vec<_> = services(SERIAL_PORT)
         .filter_map(|serial| {
             // Associate the port with its own USB device, never another
             // serial device or the USB hub farther up the registry tree.
@@ -32,9 +32,12 @@ pub fn find_port(ids: &UsbIds) -> Option<SerialPort> {
                 && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("cu.")))
                 .then_some(path)
         })
-        .min()?;
-    let accessible = open_serial(&tty).is_ok();
-    Some(SerialPort { tty, accessible })
+        .collect();
+    ports.sort();
+    ports.into_iter().map(|tty| {
+        let accessible = open_serial(&tty).is_ok();
+        SerialPort { tty, accessible }
+    }).collect()
 }
 
 /// Whether the keyboard (either half) is plugged in over USB.

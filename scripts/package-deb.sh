@@ -15,6 +15,7 @@ package=$stage/package
 
 cargo build --locked --release -p studio
 install -Dm755 "target/release/$bin" "$package/usr/bin/$bin"
+install -Dm755 target/release/ali-layout-shortcut "$package/usr/bin/ali-layout-shortcut"
 ln -s "$bin" "$package/usr/bin/$id"
 install -Dm644 "packaging/linux/$bin.desktop" "$package/usr/share/applications/$id.desktop"
 install -Dm644 "packaging/linux/$bin.png" "$package/usr/share/icons/hicolor/512x512/apps/$id.png"

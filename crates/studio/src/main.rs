@@ -13,6 +13,8 @@ mod firmware;
 mod github;
 mod illustration;
 mod keyboard;
+mod layout_reference;
+mod layout_shortcut;
 mod layouts;
 mod save;
 mod settings;
@@ -89,6 +91,19 @@ fn has_display() -> bool {
 }
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--layout-listen")) {
+        eprintln!("Couldn't start the layout shortcut: {}", layout_shortcut::exec_helper());
+        return ExitCode::FAILURE;
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--show-layout")) {
+        if cfg!(target_os = "linux") && !has_display() {
+            eprintln!("Couldn't show the layout without a display.");
+            return ExitCode::FAILURE;
+        }
+        layout_reference::show();
+        return ExitCode::SUCCESS;
+    }
     let mut command = std::env::args_os().skip(1);
     if command.next().as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
         let Some(socket) = command.next().filter(|_| command.next().is_none()) else {

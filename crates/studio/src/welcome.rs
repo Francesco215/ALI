@@ -34,7 +34,7 @@ use crate::theme::{self, color};
 use crate::tui::{self, Mode, STATUS_HEIGHT, pane};
 
 mod gallery;
-mod device;
+pub(crate) mod device;
 use gallery::ShapeGallery;
 
 pub enum WelcomeEvent {
