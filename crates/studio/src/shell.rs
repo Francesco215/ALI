@@ -16,7 +16,6 @@ use crate::agent::{self, AppSurface, Bridge, ToolCall};
 use crate::debug_state::DebugStateWriter;
 use crate::layouts::{self, Cache, Request};
 use crate::settings::Settings;
-use crate::firmware::Firmware;
 use crate::studio::{Studio, StudioEvent, StudioOptions};
 use crate::welcome::{self, Welcome, WelcomeEvent};
 
@@ -142,17 +141,6 @@ pub enum Start {
 enum Screen {
     Welcome(Entity<Welcome>),
     Studio(Entity<Studio>),
-}
-
-/// How a keymap is opened.
-#[derive(Default)]
-struct Opening {
-    /// Start the one-time build tools download.
-    start_setup: bool,
-    /// Show the first steps.
-    tour: bool,
-    /// What the setup already started.
-    firmware: Option<Firmware>,
 }
 
 pub struct Shell {
@@ -281,7 +269,7 @@ impl Shell {
             _subscription: None,
         };
         match start {
-            Start::Keymap { path, loaded } => shell.show_studio(path, loaded, Opening::default(), window, cx),
+            Start::Keymap { path, loaded } => shell.show_studio(path, loaded, false, window, cx),
             Start::Welcome { message, first_run } => {
                 let start = match first_run {
                     true if Settings::claim_first_launch() => welcome::Start::FirstLaunch,
@@ -374,11 +362,9 @@ impl Shell {
         let launch = self.launch.clone();
         let welcome = cx.new(|cx| Welcome::new(start, switching, message, debug, launch, window, cx));
         self._subscription = Some(cx.subscribe_in(&welcome, window, |this, welcome, event, window, cx| match event {
-            WelcomeEvent::Open { keymap, setup, tour } => {
-                let firmware = welcome.update(cx, |w, _| w.take_firmware(keymap));
-                let opening = Opening { start_setup: *setup, tour: *tour, firmware };
+            WelcomeEvent::Open { keymap, tour } => {
                 let selection = if *tour { welcome.read(cx).selected_layout() } else { None };
-                this.open(keymap.clone(), opening, selection, window, cx)
+                this.open(keymap.clone(), *tour, selection, window, cx)
             }
             WelcomeEvent::Cancel => {
                 if let Some(studio) = this.previous.take() {
@@ -412,11 +398,11 @@ impl Shell {
         agent::open_setup(socket, window, cx);
     }
 
-    fn open(&mut self, path: PathBuf, opening: Opening, selection: Option<PhysicalLayout>, window: &mut Window, cx: &mut Context<Self>) {
+    fn open(&mut self, path: PathBuf, tour: bool, selection: Option<PhysicalLayout>, window: &mut Window, cx: &mut Context<Self>) {
         match load_with_selection(&path, &self.launch, selection) {
             Ok(loaded) => {
                 self.previous = None;
-                self.show_studio(path, loaded, opening, window, cx);
+                self.show_studio(path, loaded, tour, window, cx);
             }
             Err(message) => {
                 let switching = self.previous.is_some();
@@ -429,7 +415,7 @@ impl Shell {
         &mut self,
         path: PathBuf,
         loaded: Loaded,
-        opening: Opening,
+        tour: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -448,9 +434,7 @@ impl Shell {
             initial_status: loaded.status,
             show_initial_status: loaded.show_status,
             upgrade: loaded.upgrade,
-            start_setup: opening.start_setup,
-            firmware: opening.firmware,
-            tour: opening.tour,
+            tour,
         };
         let studio = cx.new(|cx| Studio::new(options, window, cx));
         self.subscribe_studio(&studio, window, cx);

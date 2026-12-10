@@ -302,8 +302,7 @@ screen. The text sizes stay steady.
 - **Setup** (`welcome.rs`, also `:setup` and the chooser's "Set up step by
   step"): a centered card shows the current step, its progress, and at most
   two short sentences of guidance. The card scrolls in short windows. The USB drawing shows where the cable
-  plugs in, folder and cloud icons distinguish the two keymap sources, and
-  a laptop illustration places the build tools on the computer.
+  plugs in and folder and cloud icons distinguish the two keymap sources.
   1. Ask whether the user has their config. **I just have the keyboard**
      attempts a read over USB using the ZMK Studio protocol. Plugging in a
      supported keyboard also retries the connection. A successful read opens
@@ -326,7 +325,7 @@ screen. The text sizes stay steady.
      current download finish without taking the user away from their choice.
      **Other key settings…** lets the user switch to another keymap.
      **Choose another shape…** (`n`) opens a gallery of bundled keyboards
-     under **Setup · 2 of 3**. Search comes first. The cards have names in
+     under **Setup · 2 of 2**. Search comes first. The cards have names in
      their borders and center a large preview of each shape. Only the title
      and keycaps turn green on the highlighted card. The current shape is
      highlighted first when it is in the gallery. Browse compatible shapes
@@ -338,16 +337,12 @@ screen. The text sizes stay steady.
      layout file.
      Studio remembers the selected layout for this keymap. An explicit choice
      in setup also overrides the launch layout when setup opens the editor.
-  3. Building tools: the one-time download only on an explicit click
-     (Enter is "Later"); it keeps running into the editor. Downloads are one
-     at a time across the app: a second one waits for the first.
   In the editor, the first-change tour shows one centered instruction above
   the keyboard at a time: select a key, edit it, then use `:flash` (or `:w`
   for a standalone keymap). The tour can be skipped or replayed with `:tour`.
 - **Chooser** (Ctrl+O, a click on the keyboard name, `:open`): the found
   keyboards, **other folder…**, and the setup. After the unsaved-changes
-  prompt when there are edits. If this computer cannot build the chosen
-  keyboard's firmware yet, a second page offers the one-time download.
+  prompt when there are edits.
   Each keymap gets a fresh editor, so undo, history and background jobs never
   carry over; a pending flash is cancelled.
 - **Editor**: The title bar shows the mode, the keyboard and file picker,
@@ -461,13 +456,22 @@ When the keymap sits in a zmk-config repo (an ancestor folder holds
 `config/west.yml`), the app builds and flashes it without GitHub. Otherwise
 Update Keyboard explains that and offers **Choose Keyboard…**.
 
-- **Setup** (once): `scripts/zmk-setup.sh` puts a Python venv (west, ninja,
-  CMake 3.x, Zephyr's and nanopb's requirements, via `uv`), the Zephyr SDK
-  (ARM toolchain only) and a west workspace for the config's `west.yml` under
-  `$ZMK_STUDIO_HOME` (default `~/.cache/zmk-keymap-studio`). The config repo
-  is never written to, and nothing is registered in `~/.cmake`. The app asks
-  first (the setup, the chooser, Update Keyboard, or the pill), and editing
-  goes on while it runs.
+- **Local build setup** starts on request from **Update Keyboard** or the
+  firmware status chip. Opening a keymap goes straight to the editor. The
+  setup dialog explains that download size depends on what is already installed
+  and offers **Not Now**. After confirmation, setup runs silently in the
+  background and the editor stays available.
+- `scripts/zmk-setup.sh` prepares a Python environment (west, Ninja, CMake 3.x,
+  Zephyr's and nanopb's requirements, via `uv`) and a west workspace for the
+  config's `west.yml` under `$ZMK_STUDIO_HOME` (default
+  `~/.cache/zmk-keymap-studio`). On macOS and Linux, it checks
+  `ZEPHYR_SDK_INSTALL_DIR`, its managed cache and standard Zephyr SDK locations.
+  It reuses the requested SDK version after an ARM compile, link and binary
+  conversion check. Otherwise it installs the managed ARM-only SDK for the
+  host and required version. Setup publishes the selected SDK only after
+  success. The app and CLI serialize work on the shared workspace, and changing
+  SDKs refreshes the build directory's CMake configuration. The config
+  repository and the user's CMake package registry are read-only to setup.
 - **Targets** come from `build.yaml` as GitHub's workflow reads it (board ×
   shield, then `include`). The keymap's target is the central half: a
   `*dongle*` shield, else `*_left`, else the first target.

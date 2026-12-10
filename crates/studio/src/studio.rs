@@ -51,10 +51,6 @@ pub struct StudioOptions {
     pub show_initial_status: bool,
     /// The layout is a stand-in: download the real one in the background.
     pub upgrade: Option<crate::shell::Upgrade>,
-    /// Start the one-time build tools download right away.
-    pub start_setup: bool,
-    /// What the setup already made (its download may be running).
-    pub firmware: Option<Firmware>,
     /// Show the first steps (after the setup).
     pub tour: bool,
 }
@@ -231,12 +227,9 @@ impl Studio {
             .unwrap_or_else(|| options.path.display().to_string());
         let saved_source = options.keymap.source().to_string();
         window.focus(&focus, cx);
-        let mut fw = options.firmware.unwrap_or_else(|| Firmware::new(&options.path));
+        let fw = Firmware::new(&options.path);
         let repository = git::work_tree(&options.path);
         let git_operation = repository.as_deref().and_then(|repo| git::interrupted_operation(repo).ok().flatten());
-        if git_operation.is_none() && options.start_setup && fw.available() && fw.readiness != zmk_firmware::toolchain::Readiness::Ready {
-            fw.setup_and_build(saved_source.clone(), None);
-        }
         let art = Rc::new(crate::illustration::Art::new(&options.layout, art_part(&fw)));
         // A stand-in layout is replaced by the real one once it is downloaded.
         let layout_task = options.upgrade.map(|upgrade| {
@@ -407,7 +400,7 @@ impl Studio {
     }
 
     fn mode(&self, window: &Window, cx: &App) -> Mode {
-        if self.fw.flow {
+        if self.fw.show_update_screen() {
             Mode::Flash
         } else if self.capturing {
             Mode::Capture
@@ -836,7 +829,7 @@ impl Studio {
         let command_only = tui::has_command_modifier(m) && !m.alt && !m.shift && !m.function;
         // The update screen is up: it takes the keys (closing the window
         // still works).
-        if self.fw.flow {
+        if self.fw.show_update_screen() {
             if command_only && (key == "w" || key == "q") {
                 self.request_close(window, cx);
             } else if !m.modified() {

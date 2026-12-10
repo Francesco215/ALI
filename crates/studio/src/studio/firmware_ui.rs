@@ -132,6 +132,7 @@ impl Studio {
             self.open_not_a_config_dialog(window, cx);
             return;
         }
+        self.fw.refresh_readiness();
         if self.dirty() && !self.save(cx) {
             return;
         }
@@ -147,7 +148,9 @@ impl Studio {
         }
         self.fw.request_flash(self.saved_source.clone(), self.saved_commit());
         window.focus(&self.focus, cx);
-        self.status = format!("Updating {}…", self.fw.half_label());
+        if !matches!(self.fw.setup, SetupState::Running(_)) {
+            self.status = format!("Updating {}…", self.fw.half_label());
+        }
         cx.notify();
     }
 
@@ -190,7 +193,6 @@ impl Studio {
 
     pub(super) fn open_setup_dialog(&mut self, then_flash: bool, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
-        let repo = self.fw.repo.as_ref().map(|r| tilde(&r.root)).unwrap_or_default();
         let home = tilde(&self.fw.toolchain.home);
         let outdated = self.fw.readiness == Readiness::Outdated;
         tui::open_dialog(window, cx, move |dialog, _, cx| {
@@ -198,23 +200,17 @@ impl Studio {
             let go = view.clone();
             let cancel = view.clone();
             dialog
-                .title(tui::screen_text(if outdated { "Update the Build Tools" } else { "Get Ready to Update Your Keyboard" }))
+                .title(tui::screen_text(if outdated { "Update build tools" } else { "Set up local builds" }))
                 .child(
                     v_flex()
                         .gap_2()
                         .child(tui::screen_text(if outdated {
-                            "Your config now asks for a different ZMK version. Keymap Studio downloads \
-                             what changed."
-                                .to_string()
+                            "This keyboard needs a different build setup. ALI will reuse compatible tools and download what’s missing."
                         } else {
-                            "Keymap Studio builds your keyboard's firmware right here, so each update \
-                             takes seconds and nothing goes through GitHub. It first needs ZMK and its \
-                             build tools: a one-time download."
-                                .to_string()
+                            "ALI builds firmware on this computer. It will reuse compatible tools and download any missing tools or firmware sources."
                         }))
                         .child(div().text_sm().text_color(muted).child(tui::screen_text(format!(
-                            "About 3 GB, a few minutes, into {home}. You can keep editing meanwhile. \
-                             {repo} is not changed."
+                            "Build files are stored in {home}. You can keep editing during setup."
                         )))),
                 )
                 .footer(
@@ -226,7 +222,7 @@ impl Studio {
                         .child(
                             tui::button("setup-go")
                                 .primary()
-                                .label(if outdated { "Update" } else { "Download" })
+                                .label(if outdated { "Update tools" } else { "Set up" })
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     go.update(cx, |this, cx| {
@@ -234,6 +230,7 @@ impl Studio {
                                             this.focus_editor(window, cx);
                                             return;
                                         }
+                                        this.fw.refresh_readiness();
                                         let (source, commit) = (this.saved_source.clone(), this.saved_commit());
                                         if then_flash {
                                             if let Some(tour) = &mut this.tour {
@@ -243,7 +240,9 @@ impl Studio {
                                         } else {
                                             this.fw.setup_and_build(source, commit);
                                         }
-                                        this.status = "Downloading the build tools…".into();
+                                        if !matches!(this.fw.setup, SetupState::Running(_)) {
+                                            this.status = "Preparing to build…".into();
+                                        }
                                         this.focus_editor(window, cx);
                                         cx.notify();
                                     })
@@ -277,6 +276,9 @@ impl Studio {
                     .on_click(cx.listener(|this, _, window, cx| this.open_not_a_config_dialog(window, cx)))
                     .into_any_element(),
             );
+        }
+        if matches!(self.fw.setup, SetupState::Running(_)) {
+            return None;
         }
         let (kind, text) = self.fw.pill(&self.saved_source, self.dirty());
         if matches!(kind, PillKind::Stale) && self.dirty() {
@@ -335,8 +337,8 @@ impl Studio {
             }
             SheetAction::Details => {
                 let details = match (&self.fw.setup, &self.fw.build, &self.fw.flash) {
-                    (SetupState::Failed(e), _, _) => Some(("Download failed", e.clone())),
-                    (_, BuildState::Failed(e), _) => Some(("This keymap has an error", e.clone())),
+                    (SetupState::Failed(e), _, _) => Some(("Build setup failed", e.clone())),
+                    (_, BuildState::Failed(e), _) => Some(("Build failed", e.clone())),
                     (_, _, FlashState::Failed(e)) => Some(("The update didn't finish", e.clone())),
                     _ => None,
                 };
@@ -415,15 +417,9 @@ impl Studio {
                         vec![(SheetAction::Cancel, "Cancel", false)],
                     )
                 }
-                (SetupState::Running(step), _, _) => (
-                    Scene::Download,
-                    "Getting ready".into(),
-                    format!("Downloading ZMK and its build tools, once. This takes a few minutes. ({step})"),
-                    vec![(SheetAction::Cancel, "Cancel", false)],
-                ),
                 (SetupState::Failed(e), _, _) => (
                     Scene::Failed,
-                    "Couldn't download the build tools".into(),
+                    "Couldn't set up build tools".into(),
                     crate::firmware::setup_error_line(e),
                     vec![
                         (SheetAction::Retry, "Try Again", true),
@@ -433,7 +429,7 @@ impl Studio {
                 ),
                 (_, BuildState::Failed(e), _) => (
                     Scene::Failed,
-                    "This keymap has an error".into(),
+                    "Couldn't build the firmware".into(),
                     crate::firmware::build_error_summary(e),
                     vec![(SheetAction::Close, "Close", true), (SheetAction::Details, "Show Details", false)],
                 ),
@@ -485,7 +481,7 @@ impl Studio {
     /// button, and the log. Over everything but the status line, so the
     /// window can still be moved and closed.
     pub(super) fn render_update_screen(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.fw.flow {
+        if !self.fw.show_update_screen() {
             return None;
         }
         let SheetContent { scene, title, body, actions, progress, note, offer_access } = self.sheet_content();
@@ -540,7 +536,7 @@ impl Studio {
         };
         // The journey, with where we are.
         let stage = match scene {
-            Scene::Download | Scene::Preparing(_) => 0,
+            Scene::Preparing(_) => 0,
             Scene::Connect => 1,
             Scene::Restarting | Scene::PressReset => 2,
             Scene::Installing => 3,

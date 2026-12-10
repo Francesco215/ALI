@@ -1,6 +1,8 @@
 //! The local build environment (west, Zephyr SDK, ZMK workspace) and builds.
 
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead as _, BufReader};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -85,31 +87,67 @@ impl Toolchain {
     /// The SDK setup picked (it writes its path to `sdk/selected`).
     fn sdk_dir(&self) -> Option<PathBuf> {
         let dir = std::fs::read_to_string(self.home.join("sdk/selected")).ok()?;
-        Some(PathBuf::from(dir.trim()))
+        let sdk = PathBuf::from(dir.strip_suffix('\n').unwrap_or(&dir));
+        let bin = if sdk.join("cmake/zephyr/gnu/generic.cmake").is_file() {
+            sdk.join("gnu/arm-zephyr-eabi/bin")
+        } else {
+            sdk.join("arm-zephyr-eabi/bin")
+        };
+        (sdk.is_absolute()
+            && sdk.join("cmake/Zephyr-sdkConfig.cmake").is_file()
+            && is_executable(&bin.join("arm-zephyr-eabi-gcc"))
+            && is_executable(&bin.join("arm-zephyr-eabi-objcopy")))
+        .then_some(sdk)
     }
 
     pub fn readiness(&self, repo: &ConfigRepo) -> Readiness {
-        let installed = self.venv_bin().join("west").is_file()
+        let installed = is_executable(&self.venv_bin().join("west"))
             && self.workspace().join("zmk/app/CMakeLists.txt").is_file()
-            && self
-                .sdk_dir()
-                .is_some_and(|sdk| sdk.join("arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc").is_file());
+            && self.sdk_dir().is_some();
         if !installed {
             return Readiness::NotInstalled;
         }
         let ours = std::fs::read(self.workspace().join("config/west.yml")).ok();
         let theirs = std::fs::read(repo.config_dir.join("west.yml")).ok();
-        if ours != theirs { Readiness::Outdated } else { Readiness::Ready }
+        if ours.is_some() && ours == theirs { Readiness::Ready } else { Readiness::Outdated }
+    }
+
+    // A setup can change the manifest and checkout in the shared workspace.
+    // Keep that operation exclusive with builds, even across app and CLI processes.
+    fn lock_workspace(&self, on_wait: impl FnOnce()) -> Result<File, Error> {
+        let lock = (|| {
+            std::fs::create_dir_all(&self.home)?;
+            let lock = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(self.home.join("workspace.lock"))?;
+            match lock.try_lock() {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    on_wait();
+                    lock.lock()?;
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            }
+            Ok::<_, std::io::Error>(lock)
+        })();
+        lock.map_err(|e| Error::new(format!("cannot lock the local build workspace: {e}")))
     }
 
     /// Install (or update) everything for `repo`. Blocks; reports each step.
     pub fn setup(&self, repo: &ConfigRepo, on_event: &mut dyn FnMut(Event)) -> Result<(), Error> {
+        let _lock = self.lock_workspace(|| on_event(Event::Step("Waiting for another build or setup".into())))?;
         let mut cmd = Command::new("bash");
         cmd.arg("-c").arg(SETUP_SCRIPT).arg("zmk-setup.sh").arg(&repo.root);
         cmd.env("ZMK_STUDIO_HOME", &self.home);
         #[cfg(target_os = "macos")]
         cmd.env("PATH", path_for_west(None)?);
-        run(cmd, on_event).map_err(|tail| Error::new(format!("setup failed:\n{tail}")))
+        run(cmd, on_event).map_err(|tail| Error::new(format!("setup failed:\n{tail}")))?;
+        if self.readiness(repo) != Readiness::Ready {
+            return Err(Error::new("Build setup changed before it finished. Try again."));
+        }
+        Ok(())
     }
 
     /// Where `target`'s build lives. One folder per repo and target, so
@@ -141,14 +179,25 @@ impl Toolchain {
     /// The command that builds `target`, mirroring ZMK's GitHub workflow
     /// (build-user-config.yml) but reading the config in place.
     pub fn build_command(&self, repo: &ConfigRepo, target: &Target) -> Result<Command, Error> {
-        let sdk = self.sdk_dir().ok_or_else(|| Error::new("the ZMK workspace is not set up"))?;
+        if self.readiness(repo) != Readiness::Ready {
+            return Err(Error::new("The local build tools need to be set up for this keyboard. Try Update Keyboard again."));
+        }
+        let sdk = self.sdk_dir().ok_or_else(|| Error::new("The selected build tools are missing."))?;
+        let build_dir = self.build_dir(repo, target);
+        let sdk_marker = build_dir.join(".ali-sdk");
         let mut cmd = Command::new(self.venv_bin().join("west"));
         cmd.current_dir(self.workspace());
         cmd.env("PATH", path_for_west(Some(self.venv_bin()))?);
-        cmd.env("ZEPHYR_SDK_INSTALL_DIR", sdk);
+        cmd.env("ZEPHYR_SDK_INSTALL_DIR", &sdk);
         cmd.env("ZEPHYR_TOOLCHAIN_VARIANT", "zephyr");
         cmd.env("ZEPHYR_BASE", self.workspace().join("zephyr"));
-        cmd.args(["build", "-s", "zmk/app", "-d"]).arg(self.build_dir(repo, target));
+        cmd.args(["build", "-s", "zmk/app", "-d"]).arg(&build_dir);
+        // CMake caches absolute paths to the compiler, linker and runtime.
+        if build_dir.join("CMakeCache.txt").exists()
+            && std::fs::read(&sdk_marker).ok().as_deref() != Some(sdk.as_os_str().as_encoded_bytes())
+        {
+            cmd.args(["--pristine", "always"]);
+        }
         cmd.args(["-b", &target.board]);
         if let Some(snippet) = &target.snippet {
             cmd.args(["-S", snippet]);
@@ -160,6 +209,7 @@ impl Toolchain {
             "-DZephyr_DIR={}",
             self.workspace().join("zephyr/share/zephyr-package/cmake").display()
         ));
+        cmd.arg(format!("-DZephyr-sdk_DIR={}", sdk.join("cmake").display()));
         cmd.arg(format!("-DZMK_CONFIG={}", repo.config_dir.display()));
         if let Some(shield) = &target.shield {
             cmd.arg(format!("-DSHIELD={shield}"));
@@ -199,14 +249,23 @@ impl Toolchain {
         on_event: &mut dyn FnMut(Event),
     ) -> Result<BuildOutput, Error> {
         let start = Instant::now();
+        let _lock = self.lock_workspace(|| on_event(Event::Step("Waiting for another build or setup".into())))?;
         let cmd = self.build_command(repo, target)?;
         run(cmd, on_event).map_err(|tail| Error::new(format!("building {} failed:\n{tail}", target.name())))?;
-        let uf2 = self.build_dir(repo, target).join("zephyr/zmk.uf2");
+        let build_dir = self.build_dir(repo, target);
+        let uf2 = build_dir.join("zephyr/zmk.uf2");
         if !uf2.is_file() {
             return Err(Error::new(format!("the build finished but {} is missing", uf2.display())));
         }
+        if let Some(sdk) = self.sdk_dir() {
+            let _ = std::fs::write(build_dir.join(".ali-sdk"), sdk.as_os_str().as_encoded_bytes());
+        }
         Ok(BuildOutput { uf2, duration: start.elapsed() })
     }
+}
+
+fn is_executable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 fn path_for_west(venv: Option<PathBuf>) -> Result<std::ffi::OsString, Error> {
@@ -293,5 +352,96 @@ mod tests {
         let err = run(cmd, &mut |e| lines.push(e)).unwrap_err();
         assert_eq!(lines.len(), 2);
         assert!(err.contains("out") && err.contains("err"));
+    }
+
+    #[test]
+    fn setup_reuses_a_working_sdk_and_recovers_from_a_failed_update() {
+        // The script's SDK probe and fallback are exercised without the network.
+        // Use the real platform's Bash and tar plus small stand-ins for downloaded tools.
+        let output = Command::new("bash")
+            .args(["-c", r#"
+set -euo pipefail
+root=$(mktemp -d)
+root=$(CDPATH= cd -- "$root" && pwd -P)
+trap 'rm -rf -- "$root"' EXIT
+export HOME="$root/user"
+export ZMK_STUDIO_HOME="$root/cache"
+export PATH="$root/bin:/usr/bin:/bin"
+export ZMK_STUDIO_SDK_VERSION=987.65.43
+export ZEPHYR_SDK_INSTALL_DIR="$root/existing SDK"
+export TEST_ROOT="$root"
+
+repo=$root/repo
+workspace=$ZMK_STUDIO_HOME/workspace
+venv=$ZMK_STUDIO_HOME/venv/bin
+selected=$ZMK_STUDIO_HOME/sdk/selected
+name=zephyr-sdk-$ZMK_STUDIO_SDK_VERSION
+managed=$ZMK_STUDIO_HOME/sdk/$name
+mkdir -p "$HOME" "$repo/config" "$workspace/zephyr/scripts" "$workspace/zmk/app" "$venv" "$root/bin"
+printf 'original manifest\n' > "$repo/config/west.yml"
+touch "$workspace/zephyr/scripts/requirements-base.txt" "$workspace/zmk/app/CMakeLists.txt"
+
+executable() {
+    printf '#!/bin/sh\n%s\n' "$2" > "$1"
+    chmod +x "$1"
+}
+executable "$venv/python" 'exit 0'
+executable "$venv/west" 'test ! -f "$TEST_ROOT/fail-west"'
+executable "$root/bin/uv" 'exit 0'
+executable "$root/bin/curl" '
+while [ "$1" != -o ]; do shift; done
+printf "%s\n" "$3" >> "$TEST_ROOT/downloads"
+cp "$TEST_ROOT/sdk.tar" "$2"'
+
+sdk() {
+    local dir=$1
+    local bin=$dir/arm-zephyr-eabi/bin
+    mkdir -p "$bin" "$dir/cmake"
+    printf '%s\n' "$ZMK_STUDIO_SDK_VERSION" > "$dir/sdk_version"
+    touch "$dir/cmake/Zephyr-sdkConfig.cmake"
+    executable "$dir/setup.sh" 'exit 0'
+    executable "$bin/arm-zephyr-eabi-gcc" 'while [ "$1" != -o ]; do shift; done
+printf "ELF" > "$2"'
+    executable "$bin/arm-zephyr-eabi-objcopy" 'cp "$3" "$4"'
+}
+
+setup() { bash -c "$1" zmk-setup.sh "$repo"; }
+sdk "$ZEPHYR_SDK_INSTALL_DIR"
+setup "$1"
+test "$(cat "$selected")" = "$ZEPHYR_SDK_INSTALL_DIR"
+test ! -e "$root/downloads"
+source "$ZMK_STUDIO_HOME/env.sh"
+test "$ZEPHYR_SDK_INSTALL_DIR" = "$root/existing SDK"
+
+# A failed workspace update must withdraw the old readiness marker, even
+# though copying the new manifest succeeded before west failed.
+printf 'changed manifest\n' > "$repo/config/west.yml"
+touch "$root/fail-west"
+if setup "$1"; then exit 1; fi
+test ! -e "$selected"
+cmp "$repo/config/west.yml" "$workspace/config/west.yml"
+rm "$root/fail-west"
+
+# A compiler can exist and still fail at link time. Discard that candidate,
+# install the managed SDK, then reuse it on a second setup.
+executable "$ZEPHYR_SDK_INSTALL_DIR/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc" 'exit 1'
+sdk "$root/$name"
+mkdir -p "$root/$name/gnu" "$root/$name/cmake/zephyr/gnu"
+mv "$root/$name/arm-zephyr-eabi" "$root/$name/gnu/"
+touch "$root/$name/cmake/zephyr/gnu/generic.cmake"
+tar -cf "$root/sdk.tar" -C "$root" "$name"
+setup "$1"
+test "$(cat "$selected")" = "$managed"
+setup "$1"
+test "$(wc -l < "$root/downloads")" -eq 1
+            "#, "test-setup", SETUP_SCRIPT])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

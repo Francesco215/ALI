@@ -552,7 +552,7 @@ impl Studio {
                 .child(h_flex().gap(px(14.)).children(hints.map(|(k, l)| tui::hint(k, l))))
                 .into_any_element();
         }
-        if self.fw.flow {
+        if self.fw.show_update_screen() {
             return bar
                 .child(tui::hint("enter", "the main button"))
                 .child(tui::hint("esc", "close"))

@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use zmk_firmware::config::{ConfigRepo, Target};
@@ -22,23 +22,6 @@ use crate::settings::Settings;
 /// How long to wait for the bootloader drive after asking the keyboard to
 /// restart, before asking for the reset button instead.
 const RESTART_TIMEOUT: Duration = Duration::from_secs(6);
-
-/// Held while the build tools download. Every download writes into the same
-/// folder and the script has no lock of its own, so a second one (from the
-/// setup stepped back and forth, or another keyboard) waits for the first.
-static DOWNLOADING: Mutex<()> = Mutex::new(());
-
-/// Take [`DOWNLOADING`], saying so first when that means waiting.
-fn one_download_at_a_time(lock: &Mutex<()>, waiting: impl FnOnce()) -> std::sync::MutexGuard<'_, ()> {
-    match lock.try_lock() {
-        Ok(guard) => guard,
-        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-        Err(TryLockError::WouldBlock) => {
-            waiting();
-            lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BuildState {
@@ -258,6 +241,17 @@ impl Firmware {
         git::log(&repo.root, Some(&self.keymap), 1).ok()?.into_iter().next().map(|c| c.short)
     }
 
+    pub fn refresh_readiness(&mut self) {
+        if self.job.is_none() {
+            if let Some(repo) = &self.repo {
+                self.readiness = self.toolchain.readiness(repo);
+                if self.readiness == Readiness::Ready && matches!(self.setup, SetupState::Failed(_)) {
+                    self.setup = SetupState::Idle;
+                }
+            }
+        }
+    }
+
     /// The keymap was saved as `source`: build it (now, or after the
     /// running build).
     pub fn saved(&mut self, source: String, commit: Option<String>) {
@@ -266,8 +260,15 @@ impl Firmware {
             self.flash = FlashState::Idle;
             self.flow = false;
         }
-        if self.available() && self.auto_build && self.readiness == Readiness::Ready {
-            self.request_build(source, commit);
+        if matches!(self.setup, SetupState::Running(_)) && self.rebuild_pending.is_some() {
+            self.rebuild_pending = Some((source, commit));
+            return;
+        }
+        if self.available() && self.auto_build {
+            self.refresh_readiness();
+            if self.readiness == Readiness::Ready {
+                self.request_build(source, commit);
+            }
         }
     }
 
@@ -323,12 +324,16 @@ impl Firmware {
     /// Set up the build environment, then build `source`.
     pub fn setup_and_build(&mut self, source: String, commit: Option<String>) {
         if self.job.is_none() {
-            self.rebuild_pending = Some((source, commit));
-            self.start_setup();
+            if self.readiness == Readiness::Ready {
+                self.request_build(source, commit);
+            } else {
+                self.rebuild_pending = Some((source, commit));
+                self.start_setup();
+            }
         }
     }
 
-    pub fn start_setup(&mut self) {
+    fn start_setup(&mut self) {
         let Some(repo) = self.repo.clone() else { return };
         if self.job.is_some() {
             return;
@@ -336,9 +341,6 @@ impl Firmware {
         let toolchain = self.toolchain.clone();
         self.setup = SetupState::Running("Starting".into());
         self.spawn(String::new(), None, move |shared, _| {
-            let _one = one_download_at_a_time(&DOWNLOADING, || {
-                shared.lock().unwrap().step = Some("Waiting for the download already running".into());
-            });
             let out = toolchain.setup(&repo, &mut |e| {
                 if let Event::Step(s) = e {
                     shared.lock().unwrap().step = Some(s);
@@ -461,6 +463,10 @@ impl Firmware {
         changed
     }
 
+    pub fn show_update_screen(&self) -> bool {
+        self.flow && !matches!(self.setup, SetupState::Running(_))
+    }
+
     /// Close the flash panel; stops waiting for the board, if it was.
     pub fn cancel_flow(&mut self) {
         self.flow = false;
@@ -554,9 +560,7 @@ impl Firmware {
     fn finish(&mut self, outcome: Outcome, job: Job) -> Option<String> {
         match outcome {
             Outcome::Setup(result) => {
-                if let Some(repo) = &self.repo {
-                    self.readiness = self.toolchain.readiness(repo);
-                }
+                self.refresh_readiness();
                 match result {
                     Ok(()) => {
                         self.setup = SetupState::Idle;
@@ -570,7 +574,7 @@ impl Firmware {
                         self.rebuild_pending = None;
                         let msg = setup_error_line(&e.message);
                         self.setup = SetupState::Failed(e.message);
-                        Some(format!("Download failed: {msg}"))
+                        Some(format!("Build setup failed: {msg}"))
                     }
                 }
             }
@@ -587,10 +591,11 @@ impl Firmware {
                         format!("Update for {} ready (built in {secs:.1} s)", self.half_label())
                     }
                     Err(e) => {
+                        self.refresh_readiness();
                         self.flash_after_build = false;
                         let msg = build_error_summary(&e.message);
                         self.build = BuildState::Failed(e.message);
-                        format!("The keymap has an error: {msg}")
+                        format!("Couldn't build the firmware: {msg}")
                     }
                 };
                 if let Some((source, commit)) = self.rebuild_pending.take() {
@@ -637,8 +642,8 @@ impl Firmware {
             return (PillKind::Off, "Not a keyboard config".into());
         }
         match &self.setup {
-            SetupState::Running(step) => return (PillKind::Busy, format!("Getting ready · {step}")),
-            SetupState::Failed(_) => return (PillKind::Error, "Download failed".into()),
+            SetupState::Running(_) => return (PillKind::Busy, "Getting ready…".into()),
+            SetupState::Failed(_) => return (PillKind::Error, "Build setup failed".into()),
             SetupState::Idle => {}
         }
         match &self.flash {
@@ -651,7 +656,7 @@ impl Firmware {
                 let pct = if *total > 0 { done * 100 / total } else { 0 };
                 return (PillKind::Busy, format!("Preparing update · {pct}%"));
             }
-            BuildState::Failed(_) => return (PillKind::Error, "Keymap has an error".into()),
+            BuildState::Failed(_) => return (PillKind::Error, "Build failed".into()),
             _ => {}
         }
         if self.readiness != Readiness::Ready {
@@ -721,7 +726,7 @@ impl Firmware {
             "setup": setup,
             "build": build,
             "flash": flash,
-            "panel": self.flow,
+            "panel": self.show_update_screen(),
             "on_keyboard": self.on_keyboard.as_ref().and_then(|f| f.commit.clone()),
             "access": match &self.access {
                 Access::Ok => "ok",
@@ -814,24 +819,6 @@ pub fn build_error_summary(output: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_second_download_waits_for_the_first() {
-        let lock = std::sync::Arc::new(Mutex::new(()));
-        let first = one_download_at_a_time(&lock, || panic!("nothing to wait for"));
-        let (said, heard) = std::sync::mpsc::channel();
-        let second = {
-            let lock = lock.clone();
-            std::thread::spawn(move || {
-                drop(one_download_at_a_time(&lock, || said.send(()).unwrap()));
-            })
-        };
-        // It says it is waiting, and only finishes once the first lets go.
-        heard.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(!second.is_finished());
-        drop(first);
-        second.join().unwrap();
-    }
 
     #[test]
     fn plain_build_errors() {

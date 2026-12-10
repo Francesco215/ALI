@@ -66,8 +66,6 @@ impl Part {
 /// What the drawing shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scene {
-    /// The one-time download.
-    Download,
     /// Building; `Some(fraction)` when the progress is known.
     Preparing(Option<f32>),
     /// The cable goes in, again and again.
@@ -87,7 +85,6 @@ pub enum Scene {
 impl Scene {
     fn index(self) -> usize {
         match self {
-            Scene::Download => 0,
             Scene::Preparing(_) => 1,
             Scene::Connect => 2,
             Scene::Restarting => 3,
@@ -104,7 +101,7 @@ impl Scene {
                 Animation::new(Duration::from_millis(700)).with_easing(ease_out_quint())
             }
             Scene::Connect | Scene::PressReset => Animation::new(Duration::from_millis(2200)).repeat(),
-            Scene::Restarting | Scene::Download => Animation::new(Duration::from_millis(1400)).repeat(),
+            Scene::Restarting => Animation::new(Duration::from_millis(1400)).repeat(),
             Scene::Preparing(_) | Scene::Installing => Animation::new(Duration::from_millis(1600)).repeat(),
         }
     }
@@ -242,7 +239,7 @@ pub fn picture(art: Rc<Art>, w: f32, h: f32, highlight: bool) -> AnyElement {
 const CABLE_ROOM: f32 = 40.0;
 
 fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: &mut Window) {
-    let room = if art.show_controller && (scene.plugged() || matches!(scene, Scene::Connect | Scene::Download)) {
+    let room = if art.show_controller && (scene.plugged() || scene == Scene::Connect) {
         CABLE_ROOM.min(bounds.size.height.as_f32() * 0.25)
     } else {
         8.0
@@ -279,7 +276,7 @@ fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: 
                 mix(key_fill(), accent(), 0.55 * band)
             }
             Scene::Done => mix(key_fill(), good(), 0.35 * t),
-            Scene::Failed | Scene::Download => key_fill().opacity(0.55),
+            Scene::Failed => key_fill().opacity(0.55),
             _ => key_fill(),
         };
         paint_key(key, &tr, fill, window);
@@ -378,22 +375,6 @@ fn paint_scene(bounds: Bounds<Pixels>, art: &Art, scene: Scene, t: f32, window: 
             if (0.0..1.0).contains(&p) {
                 ring(window, c, px(r + 0.8 * u * p), accent().opacity(1.0 - p), 2.0);
             }
-        }
-    }
-
-    // Download: an arrow drops toward the board.
-    if scene == Scene::Download {
-        let bob = 0.18 * (t * TAU).sin();
-        let tip = at((cx, y0 - 0.25 + bob));
-        let tail = at((cx, y0 - 1.35 + bob));
-        let mut path = PathBuilder::stroke(px(0.13 * u));
-        path.move_to(tail);
-        path.line_to(tip);
-        path.move_to(point(tip.x - px(0.32 * u), tip.y - px(0.32 * u)));
-        path.line_to(tip);
-        path.line_to(point(tip.x + px(0.32 * u), tip.y - px(0.32 * u)));
-        if let Ok(p) = path.build() {
-            window.paint_path(p, accent());
         }
     }
 
