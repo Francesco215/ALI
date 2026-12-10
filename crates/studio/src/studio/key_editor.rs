@@ -1,7 +1,6 @@
 //! The edit row under the keyboard and its inline search.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -469,7 +468,7 @@ impl Studio {
                 let show_label = matches!(field, Field::Parameter(_) | Field::Source)
                     && !(editor.draft.behavior == "&kp" && takes_text);
                 if takes_text && focused {
-                    let input = Input::new(&self.search).small().text_size(text * 0.9).h(control_height);
+                    let input = tui::input(&self.search).aria_label(label.clone()).small().text_size(text * 0.9);
                     return h_flex()
                         .gap_2()
                         .min_w_0()
@@ -490,15 +489,18 @@ impl Studio {
                         .flex_1()
                         .justify_end()
                         .child(
-                            Button::new("apply-key")
+                            tui::button("apply-key")
                                 .text()
                                 .compact()
                                 .h(control_height)
                                 .tab_stop(false)
-                                .selected(focused)
                                 .accessibility_label("Apply and move to the next key")
                                 .child(
-                                    div().text_size(text * 0.9).text_color(color(theme::GREEN)).child("Apply & next ↵"),
+                                    div()
+                                        .text_size(text * 0.9)
+                                        .text_color(color(theme::GREEN))
+                                        .when(focused, |d| d.underline())
+                                        .child("Apply & next ↵"),
                                 )
                                 .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                                     if event.click_count() == 1 {
@@ -528,12 +530,11 @@ impl Studio {
                     .min_w_0()
                     .when(show_label, |row| row.child(div().text_color(color(theme::TEXT_SOFT)).child(label.clone())))
                     .child(
-                        Button::new(("key-field", id))
-                            .outline()
+                        tui::button(("key-field", id))
+                            .text()
                             .compact()
                             .h(control_height)
                             .tab_stop(false)
-                            .selected(focused)
                             .max_w(text * 14.)
                             .accessibility_label(format!("{label}: {value}"))
                             .child(
@@ -542,7 +543,8 @@ impl Studio {
                                     .truncate()
                                     .text_size(text * 0.9)
                                     .when(field == Field::Action, |d| d.text_color(color(theme::AMBER)))
-                                    .child(value),
+                                    .when(focused, |d| d.underline())
+                                    .child(format!("[{value}]")),
                             )
                             .on_click(
                                 cx.listener(move |this, _, window, cx| this.click_editor_field(field, window, cx)),
@@ -577,7 +579,7 @@ impl Studio {
         let rows = picker.choices.iter().enumerate().map(|(index, choice)| {
             let selected = picker.highlighted == index;
             let pick = choice.pick.clone();
-            Button::new(SharedString::from(format!("editor-choice-{}-{}", choice.name, choice.about)))
+            tui::button(SharedString::from(format!("editor-choice-{}-{}", choice.name, choice.about)))
                 .ghost()
                 .compact()
                 .tab_stop(false)
@@ -626,10 +628,12 @@ impl Studio {
                         .px_3()
                         .child(div().text_color(color(theme::AMBER)).child(editor.label(editor.field)))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.search).small().appearance(false).text_size(text * 0.9)),
+                            div().flex_1().min_w_0().child(
+                                tui::input(&self.search)
+                                    .aria_label(editor.label(editor.field))
+                                    .small()
+                                    .text_size(text * 0.9),
+                            ),
                         ),
                 )
             })

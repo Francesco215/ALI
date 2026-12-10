@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
@@ -29,7 +29,7 @@ use crate::firmware::Firmware;
 use crate::keyboard::{KeyLabel, KeyboardTransform, neighbor};
 use crate::save::save_file;
 use crate::theme::{self, color};
-use crate::tui::Mode;
+use crate::tui::{self, Mode};
 use editor::Line;
 use key_editor::Editor;
 
@@ -696,7 +696,7 @@ impl Studio {
         window.open_dialog(cx, move |dialog, _, _| {
             let choose = |id: &'static str, choice: CloseChoice| {
                 let view = view.clone();
-                Button::new(id).on_click(move |_, window, cx| {
+                tui::button(id).on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| this.close_choice(choice, window, cx)).ok();
                 })
             };
@@ -934,14 +934,14 @@ impl Studio {
             .child(div().flex_1().text_sm().text_color(color(theme::AMBER)).child(message))
             .when(readable, |bar| {
                 bar.child(
-                    Button::new("conflict-theirs")
+                    tui::button("conflict-theirs")
                         .compact()
                         .label("Load the file's version")
                         .on_click(cx.listener(|this, _, _, cx| this.resolve_conflict(true, cx))),
                 )
             })
             .child(
-                Button::new("conflict-mine")
+                tui::button("conflict-mine")
                     .compact()
                     .label("Keep the editor's version")
                     .on_click(cx.listener(|this, _, _, cx| this.resolve_conflict(false, cx))),

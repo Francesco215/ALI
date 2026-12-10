@@ -1,8 +1,7 @@
 //! The firmware parts of the main window: the status line's chip, the update
 //! screen, the setup dialog, the Keyboard pane and the History pane.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
@@ -16,7 +15,7 @@ use crate::firmware::{Access, BuildState, FlashState, PillKind, SetupState, Wait
 use crate::illustration::{self, Scene};
 use crate::settings::Settings;
 use crate::theme::{self, color};
-use crate::tui::{self, focused_pane, pane};
+use crate::tui::{self, pane};
 
 /// The sheet's buttons.
 #[derive(Clone, Copy, PartialEq)]
@@ -171,11 +170,11 @@ impl Studio {
                 )
                 .footer(
                     DialogFooter::new()
-                        .child(Button::new("not-config-cancel").label("Cancel").on_click(move |_, window, cx| {
+                        .child(tui::button("not-config-cancel").label("Cancel").on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             cancel.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
                         }))
-                        .child(Button::new("not-config-choose").primary().label("Choose Keyboard…").on_click(
+                        .child(tui::button("not-config-choose").primary().label("Choose Keyboard…").on_click(
                             move |_, window, cx| {
                                 window.close_dialog(cx);
                                 choose.update(cx, |this, cx| this.choose_keyboard(window, cx)).ok();
@@ -216,12 +215,12 @@ impl Studio {
                 )
                 .footer(
                     DialogFooter::new()
-                        .child(Button::new("setup-cancel").label("Not Now").on_click(move |_, window, cx| {
+                        .child(tui::button("setup-cancel").label("Not Now").on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             cancel.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
                         }))
                         .child(
-                            Button::new("setup-go")
+                            tui::button("setup-go")
                                 .primary()
                                 .label(if outdated { "Update" } else { "Download" })
                                 .on_click(move |_, window, cx| {
@@ -285,7 +284,7 @@ impl Studio {
         };
         let marker = match kind {
             PillKind::Busy => Spinner::new().xsmall().color(color(dot)).into_any_element(),
-            _ => div().flex_none().size(px(7.)).rounded_full().bg(color(dot)).into_any_element(),
+            _ => div().flex_none().size(px(7.)).bg(color(dot)).into_any_element(),
         };
         let clickable = matches!(kind, PillKind::Error) || (kind == PillKind::Off && !self.fw.busy());
         Some(h_flex()
@@ -488,7 +487,6 @@ impl Studio {
                     .gap_3()
                     .items_center()
                     .p_3()
-                    .rounded(px(6.))
                     .border_1()
                     .border_color(color(theme::BORDER))
                     .child(
@@ -501,7 +499,7 @@ impl Studio {
                             )),
                     )
                     .child(
-                        Button::new("allow-restarts")
+                        tui::button("allow-restarts")
                             .small()
                             .label("Allow…")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -562,7 +560,6 @@ impl Studio {
                     .gap(px(10.))
                     .px(px(10.))
                     .py(px(6.))
-                    .rounded(px(4.))
                     .text_sm()
                     .when(i == stage, |d| d.bg(color(theme::BG_HIGHLIGHT)))
                     .when(i > stage, |d| d.text_color(color(theme::TEXT_DIM)))
@@ -573,7 +570,7 @@ impl Studio {
         let main = buttons.next();
         let rest: Vec<_> = buttons.collect();
         let button = |action: SheetAction, label: &str, primary: bool| {
-            Button::new(SharedString::from(format!("sheet-{label}")))
+            tui::button(SharedString::from(format!("sheet-{label}")))
                 .label(label.to_string())
                 .when(primary, |b| b.primary())
                 .when(!primary, |b| b.ghost())
@@ -681,7 +678,7 @@ impl Studio {
                         .h_full()
                         .gap(px(14.))
                         .child(
-                            focused_pane(format!("Update {}", self.fw.half_label()), theme::PURPLE, content)
+                            pane(format!("Update {}", self.fw.half_label()), theme::PURPLE, content)
                                 .flex_1()
                                 .min_h_0(),
                         )
@@ -732,7 +729,7 @@ impl Studio {
                 d.child(div().text_sm().text_color(color(theme::AMBER)).child(message))
             })
             .child(
-                Checkbox::new("auto-build")
+                tui::checkbox("auto-build")
                     .small()
                     .checked(self.fw.auto_build)
                     .label("Prepare after saving")
@@ -749,7 +746,7 @@ impl Studio {
             );
         if self.fw.git {
             section = section.child(
-                Checkbox::new("auto-commit")
+                tui::checkbox("auto-commit")
                     .small()
                     .checked(self.fw.auto_commit)
                     .label("Keep saves in History")
@@ -840,7 +837,6 @@ impl Studio {
             let badge = |text: &'static str, badge_color: u32| {
                 div()
                     .px_2()
-                    .rounded(px(8.))
                     .bg(theme::alpha(badge_color, 0.18))
                     .text_color(color(badge_color))
                     .child(text)
@@ -852,7 +848,6 @@ impl Studio {
                 .gap(px(2.))
                 .px(px(10.))
                 .py(px(5.))
-                .rounded(px(4.))
                 .cursor_pointer()
                 .when(selected, |d| d.bg(color(theme::BG_HIGHLIGHT)))
                 .when(!selected, |d| d.hover(|s| s.bg(color(theme::SURFACE))))
@@ -910,7 +905,7 @@ impl Studio {
                         },
                     ))
                     .child(
-                        Button::new("history-close")
+                        tui::button("history-close")
                             .xsmall()
                             .ghost()
                             .icon(IconName::Close)
@@ -933,7 +928,6 @@ impl Studio {
                         .flex_none()
                         .gap(px(6.))
                         .p(px(8.))
-                        .rounded(px(6.))
                         .border_1()
                         .border_color(color(theme::BORDER))
                         .child(v_flex().children(diff))
@@ -941,7 +935,7 @@ impl Studio {
                             h_flex()
                                 .gap_2()
                                 .child(
-                                    Button::new("history-restore")
+                                    tui::button("history-restore")
                                         .small()
                                         .flex_1()
                                         .label("Restore")
@@ -950,7 +944,7 @@ impl Studio {
                                         })),
                                 )
                                 .child(
-                                    Button::new("history-flash")
+                                    tui::button("history-flash")
                                         .small()
                                         .primary()
                                         .flex_1()

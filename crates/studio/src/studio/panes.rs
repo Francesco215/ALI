@@ -1,7 +1,7 @@
 //! The main window's standing parts: the status line, the layers, combos,
 //! macros and keymap panes, the selected key and recent activity.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
@@ -224,7 +224,7 @@ impl Studio {
                 .gap(px(8.))
                 .child(div().text_sm().child(instruction))
                 .child(
-                    Button::new("tour-end")
+                    tui::button("tour-end")
                         .xsmall()
                         .ghost()
                         .when(finished, |b| b.primary())
@@ -386,7 +386,7 @@ impl Studio {
                 })
                 .child(details).footer(
                 DialogFooter::new()
-                    .child(Button::new("capture").ghost().label("Press a key").tooltip("Press a key (Ctrl+K)")
+                    .child(tui::button("capture").ghost().label("Press a key").tooltip("Press a key (Ctrl+K)")
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             capture.update(cx, |this, cx| {
@@ -394,7 +394,7 @@ impl Studio {
                                 this.start_capture(window, cx);
                             }).ok();
                         }))
-                    .child(Button::new("edit-key").label("Edit")
+                    .child(tui::button("edit-key").label("Edit")
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             edit.update(cx, |this, cx| this.open_editor(window, cx)).ok();

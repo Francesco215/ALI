@@ -1,8 +1,7 @@
 //! The command and find line, help, and the shortcut bar.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -426,7 +425,7 @@ impl Studio {
                     ),
                 )
                 .footer(DialogFooter::new().child(
-                    Button::new("assistant").ghost().label("Assistant setup").on_click(open_assistant),
+                    tui::button("assistant").ghost().label("Assistant setup").on_click(open_assistant),
                 ))
         });
     }
@@ -500,9 +499,7 @@ impl Studio {
                 .py(px(6.))
                 .bg(color(theme::BG_DARK))
                 .border_1()
-                .border_color(color(theme::AMBER))
-                .rounded_t(px(6.))
-                .shadow_lg()
+                .border_color(color(theme::BORDER))
                 .children(rows)
                 .into_any_element(),
         )
@@ -524,7 +521,7 @@ impl Studio {
                 .border_color(color(accent))
                 .gap(px(4.))
                 .child(div().flex_none().text_color(color(accent)).child(prefix))
-                .child(div().flex_1().min_w_0().child(Input::new(&self.command).appearance(false)))
+                .child(div().flex_1().min_w_0().child(tui::input(&self.command)))
                 .child(h_flex().gap(px(14.)).children(hints.map(|(k, l)| tui::hint(k, l))))
                 .into_any_element();
         }

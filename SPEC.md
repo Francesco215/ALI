@@ -233,10 +233,12 @@ pub fn keystroke_to_zmk(key: &str, mods: Mods) -> Option<String>;
 Default layout: `data/corne-layout.json`.
 
 The look is a terminal-style editor (`theme.rs`, `tui.rs`): Tokyo Night
-colours, JetBrains Mono, panes with their titles in the border, the current
+colours, JetBrains Mono, square panes with their titles in the border, the current
 **mode** top left and the keys that work now along the bottom. The same
 colours are given to gpui-component's theme, so its inputs, buttons,
-checkboxes and dialogs match. Keys are drawn as key caps, not text.
+checkboxes and dialogs match. Inputs use a baseline and a caret. Keyboard
+focus underlines the labels of buttons and checkboxes. The keyboard is drawn
+as physical keycaps.
 
 - **Start**: an explicit keymap opens directly (and must load). Without one
   the app reopens the last keymap (`$XDG_CONFIG_HOME/zmk-keymap-studio/settings.json`,

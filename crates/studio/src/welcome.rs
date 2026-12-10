@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable as _, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -33,7 +33,7 @@ use crate::settings::Settings;
 use crate::shell::{self, Launch};
 use crate::splash;
 use crate::theme::{self, color};
-use crate::tui::{self, Mode, STATUS_HEIGHT, focused_pane, pane};
+use crate::tui::{self, Mode, STATUS_HEIGHT, pane};
 
 mod gallery;
 use gallery::ShapeGallery;
@@ -730,14 +730,14 @@ impl Welcome {
 
     /// The green button.
     fn primary(&self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> Button {
-        Button::new("next")
+        tui::button("next")
             .primary()
             .label(label.into())
             .on_click(cx.listener(|this, _, window, cx| this.next(window, cx)))
     }
 
     fn back_button(&self, cx: &mut Context<Self>) -> Button {
-        Button::new("back")
+        tui::button("back")
             .ghost()
             .label("esc · back")
             .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
@@ -779,7 +779,6 @@ impl Welcome {
                 .px(px(10.))
                 .py(px(6.))
                 .items_center()
-                .rounded(px(6.))
                 .cursor_pointer()
                 .when(selected, |d| d.bg(color(theme::BG_HIGHLIGHT)))
                 .when(!selected, |d| d.hover(|s| s.bg(color(theme::SURFACE))))
@@ -828,14 +827,14 @@ impl Welcome {
             .pt(px(8.))
             .child(self.primary("Open ⏎", cx).disabled(self.keyboards.is_empty()))
             .child(
-                Button::new("browse")
+                tui::button("browse")
                     .ghost()
                     .label("o · other folder…")
                     .tooltip("Choose a zmk-config folder or a .keymap file")
                     .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
             )
             .child(
-                Button::new("setup")
+                tui::button("setup")
                     .ghost()
                     .label("Set up step by step")
                     .on_click(cx.listener(|this, _, window, cx| this.step(Step::Plug, window, cx))),
@@ -843,7 +842,7 @@ impl Welcome {
             .child(div().flex_1())
             .when(self.switching, |d| {
                 d.child(
-                    Button::new("cancel")
+                    tui::button("cancel")
                         .ghost()
                         .label("esc · cancel")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Cancel))),
@@ -889,7 +888,7 @@ impl Welcome {
                 h_flex()
                     .gap(px(10.))
                     .child(self.back_button(cx))
-                    .child(Button::new("not-now").ghost().label("Not now").on_click(cx.listener(
+                    .child(tui::button("not-now").ghost().label("Not now").on_click(cx.listener(
                         move |_, _, _, cx| {
                             cx.emit(WelcomeEvent::Open { keymap: later.clone(), setup: false, tour: false })
                         },
@@ -919,7 +918,7 @@ impl Welcome {
                 d.child(div().text_sm().text_color(color(theme::RED)).child(m))
             })
             .child(buttons);
-        centered(focused_pane(format!("Setup · {} of 3", step.number()), theme::GREEN, body)
+        centered(pane(format!("Setup · {} of 3", step.number()), theme::GREEN, body)
             .w(px(680.)).max_w(relative(0.96)))
     }
 
@@ -936,9 +935,9 @@ impl Welcome {
             "Looking for your keyboard over USB. Connect it with a data cable, using the left half for a split keyboard."
         }));
         let buttons = h_flex().flex_wrap().gap(px(8.))
-            .when(self.switching, |d| d.child(Button::new("cancel").ghost().label("Cancel")
+            .when(self.switching, |d| d.child(tui::button("cancel").ghost().label("Cancel")
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Cancel)))))
-            .child(Button::new("skip").ghost().label("Skip setup")
+            .child(tui::button("skip").ghost().label("Skip setup")
                 .on_click(cx.listener(|this, _, window, cx| this.go(Page::Choose, window, cx))))
             .child(div().flex_1())
             .child(self.primary(if found { "Continue ⏎" } else { "Choose manually ⏎" }, cx));
@@ -955,11 +954,9 @@ impl Welcome {
                 .px(px(16.))
                 .py(px(10.))
                 .gap(px(10.))
-                .rounded(px(8.))
                 .border_1()
                 .cursor_pointer()
-                .border_color(color(if on { theme::GREEN } else { theme::BORDER }))
-                .when(on, |d| d.bg(color(theme::SURFACE)))
+                .border_color(color(theme::BORDER))
                 .child(svg()
                     .path(match source {
                         Source::Computer => "icons/folder-open.svg",
@@ -995,7 +992,7 @@ impl Welcome {
                 .child(self.keyboard_rows(cx))
                 .child(
                     h_flex().child(
-                        Button::new("browse")
+                        tui::button("browse")
                             .ghost()
                             .label("o · choose a folder or file…")
                             .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
@@ -1006,7 +1003,7 @@ impl Welcome {
                 .w_full()
                 .max_w(px(760.))
                 .gap(px(8.))
-                .child(Input::new(&self.address))
+                .child(tui::input(&self.address))
                 .child(
                     div()
                         .text_xs()
@@ -1085,11 +1082,11 @@ impl Welcome {
             .flex_wrap()
             .gap(px(10.))
             .child(self.back_button(cx))
-            .child(Button::new("other-keymap").ghost().label("Other key settings…")
+            .child(tui::button("other-keymap").ghost().label("Other key settings…")
                 .on_click(cx.listener(|this, _, window, cx| this.step(Step::Keymap, window, cx))))
             .child(div().flex_1())
             .child(
-                Button::new("other-layout")
+                tui::button("other-layout")
                     .ghost()
                     .label("n · choose another shape…")
                     .on_click(cx.listener(|this, _, window, cx| this.open_gallery(window, cx))),
@@ -1165,13 +1162,13 @@ impl Welcome {
         buttons = match offer {
             Some(label) => buttons
                 .child(
-                    Button::new("later")
+                    tui::button("later")
                         .ghost()
                         .label(continue_label)
                         .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
                 )
                 .child(
-                    Button::new("download")
+                    tui::button("download")
                         .primary()
                         .label(label)
                         .on_click(cx.listener(|this, _, _, cx| this.download(cx))),
@@ -1237,7 +1234,7 @@ impl Render for Welcome {
                 .child(TitleBar::new().h(px(STATUS_HEIGHT)))
                 .child(splash::artwork(if cx.reduce_motion() { 0 } else { frame }))
                 .child(h_flex().justify_end().p_2().child(
-                    Button::new("skip-splash").ghost().label("Skip intro")
+                    tui::button("skip-splash").ghost().label("Skip intro")
                         .on_click(cx.listener(|this, _, window, cx| this.dismiss_splash(window, cx))),
                 ));
         }

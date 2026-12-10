@@ -48,7 +48,6 @@ impl Render for Setup {
                     .id("mcp-command")
                     .min_w_0()
                     .overflow_x_scroll()
-                    .rounded_md()
                     .bg(cx.theme().muted)
                     .p_3()
                     .text_sm()
