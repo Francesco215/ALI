@@ -499,7 +499,8 @@ Update Keyboard explains that and offers **Choose Keyboard…**.
   the pane. Saves that add or rename a layer say so in the commit message.
 - **Keyboard** details show the GitHub repository when the work tree has a
   GitHub remote. **Connect to GitHub** adds a remote for an existing GitHub
-  repository. Saving remains local.
+  repository. History links to the repository or opens Keyboard details
+  to connect one. Saving remains local.
 - A Git conflict or unfinished merge operation pauses saving and keyboard
   updates and opens History. The notice suggests using the MCP to let an
   agent fix the merge conflict and offers **Copy Details** and **Open

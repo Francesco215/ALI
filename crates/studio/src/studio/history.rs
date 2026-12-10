@@ -166,6 +166,7 @@ impl Studio {
         if !self.history_open {
             self.history_open = true;
             self.history_selected = 0;
+            self.reload_history_github();
             self.reload_history();
             self.history_scroll.scroll_to_item(0);
         }
@@ -453,6 +454,21 @@ impl Studio {
                             ),
                     ),
             )
+            .when(self.repository.is_some(), |pane| {
+                let destination = div().min_w_0().px_2p5().pb_2().text_sm();
+                pane.child(match &self.history_github {
+                    Some((url, name)) => destination.child(
+                        gpui_kit::component::link::Link::new("history-github")
+                            .href(url.clone())
+                            .truncate()
+                            .child(name.clone()),
+                    ),
+                    None => destination.child(
+                        tui::text_action("history-connect-github", "Connect to GitHub", theme::BLUE)
+                            .on_click(cx.listener(|this, _, window, cx| this.open_keyboard_details(window, cx))),
+                    ),
+                })
+            })
             .children(self.render_git_operation(cx))
             .when(self.history.is_empty(), |pane| {
                 let message = if self.repository.is_none() {
