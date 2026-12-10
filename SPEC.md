@@ -108,6 +108,9 @@ a known shortcut, highlighting only the keys to press. It uses direct layer
 bindings on Base or unrestricted momentary and switch-to-layer combos
 reported by the keyboard. Combo hints are available after a compatible
 firmware update.
+Shortcut entries are centered on each row. Between two and six entries fit
+per row, depending on the overlay width. Additional shortcuts wrap onto
+more rows.
 The ZMK module sends layer updates briefly after a read-only request and stays
 quiet during normal typing. ALI adds the layer report to compatible local
 firmware builds using a build-local copy of the Studio message schema. Stock

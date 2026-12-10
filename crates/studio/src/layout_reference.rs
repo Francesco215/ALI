@@ -326,9 +326,10 @@ impl Reference {
             .mt_2()
             .pt_2()
             .gap_1()
+            .items_center()
             .children(self.shortcuts.chunks(columns).map(|row| {
                 h_flex()
-                    .w_full()
+                    .w(relative(row.len() as f32 / columns as f32))
                     .items_start()
                     .gap_2()
                     .children(row.iter().map(|shortcut| {
@@ -337,9 +338,19 @@ impl Reference {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_xs().truncate().child(shortcut.name.clone()))
+                            .items_center()
                             .child(
                                 div()
+                                    .w_full()
+                                    .text_center()
+                                    .text_xs()
+                                    .truncate()
+                                    .child(shortcut.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_center()
                                     .text_xs()
                                     .truncate()
                                     .text_color(color(theme::TEXT_SOFT))
@@ -373,7 +384,6 @@ impl Reference {
                                 .h(px(23.)),
                             )
                     }))
-                    .children((row.len()..columns).map(|_| div().flex_1()))
             }))
     }
 }

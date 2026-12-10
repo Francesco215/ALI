@@ -45,29 +45,40 @@ Click a key, find the action you want, and press <kbd>Enter</kbd> to apply and m
 
 ## What you can do
 
-- **See your board and its layers.** Use a built-in shape such as Corne, Lily58, Sofle, or Glove80,
-  or bring your own `info.json`. Keycaps show tap and hold actions together. Editing works offline.
-  [How ALI picks a layout](SPEC.md#which-layout-a-keyboard-is-drawn-with)
-- **Set up combos, macros, and more.** Pick the keys for a combo on the drawing, build a macro step
-  by step, tune home-row mods, set conditional layers, and assign knob actions per layer. You can
-  also enter raw ZMK bindings. [Behavior editors](SPEC.md#combos-macros-layer-rules-hold-taps-and-knobs)
-- **Build and flash locally.** Open a supported ZMK config and choose **Update Keyboard**. ALI can
-  set up the build tools in the background, then guide you through installing over USB. Enable
-  builds on save to have firmware ready for the next update. Use `:manual` to find the built UF2
-  for a manual flash. Try your new mapping in the **Test** field.
-  [Firmware workflow](SPEC.md#firmware-build-and-update-the-keyboard-locally)
-- **Get back to a layout you liked.** Enable Git commits on save to keep a local history of your
-  keymap. Browse the Git graph and see which version is built or on the board. Restore a version
-  to keep editing it, or use **Put on Keyboard** to flash it again.
-  [Keymap history](SPEC.md#firmware-build-and-update-the-keyboard-locally)
-- **Look up a layer while you’re typing.** Enable **Layout shortcut** under **Keyboard**. The default is
-  <kbd>Ctrl</kbd>+<kbd>Option</kbd>+<kbd>K</kbd> on macOS or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>K</kbd>
-  on Linux. See all layers even with the editor closed. The overlay reads a ZMK Studio keyboard
-  over USB, shows which keys reach a layer when known, and highlights the active layer on compatible
-  firmware. [Layout shortcut](SPEC.md#layout-shortcut)
-- **Use your own assistant.** Run `:assistant` and copy the MCP setup command. With ALI open, a
-  connected client can read the keymap, explain what’s on screen, and preview or apply a batch of
-  edits as one undoable change. [Assistant connections](SPEC.md#assistant-connections)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/feature-edit.png"><img src="docs/images/feature-edit.png" alt="The Corne editor shows Space selected, with Space on tap and Lower on hold."></a>
+      <h3>Edit on the board</h3>
+      <p>Click a key to edit its tap and hold actions. Use built-in layouts such as Corne, Lily58, Sofle, and Glove80, or bring your own <code>info.json</code>. Set up combos, macros, layer rules, and knobs, or enter raw ZMK bindings. Editing works offline.</p>
+      <a href="SPEC.md#which-layout-a-keyboard-is-drawn-with">Board layouts</a> · <a href="SPEC.md#combos-macros-layer-rules-hold-taps-and-knobs">Behavior editors</a>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/feature-flash.png"><img src="docs/images/feature-flash.png" alt="ALI’s firmware update screen shows the Corne connected by USB with a green checkmark."></a>
+      <h3>Flash over USB</h3>
+      <p>Open a supported ZMK config and choose <strong>Update Keyboard</strong>. ALI sets up the build tools in the background and guides you through installing. Enable builds on save, find the UF2 with <code>:manual</code>, or try the new mapping in <strong>Test</strong>.</p>
+      <a href="SPEC.md#firmware-build-and-update-the-keyboard-locally">Firmware workflow</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/feature-layers.png"><img src="docs/images/feature-layers.png" alt="The Corne overlay shows five layers and a strip of key combinations for reaching them."></a>
+      <h3>See every layer at a glance</h3>
+      <p>Enable <strong>Layout shortcut</strong> under <strong>Keyboard</strong>. Press <kbd>Ctrl</kbd>+<kbd>Option</kbd>+<kbd>K</kbd> on macOS or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>K</kbd> on Linux by default, even with the editor closed. The overlay reads a ZMK Studio keyboard over USB and can highlight the active layer on compatible firmware.</p>
+      <a href="SPEC.md#layout-shortcut">Layout shortcut</a>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/feature-history.png"><img src="docs/images/feature-history.png" alt="The History panel shows a branching Git graph, changed line counts, and Restore and Put on Keyboard actions."></a>
+      <h3>Go back to a layout you liked</h3>
+      <p>Enable Git commits on save to keep a local history. Browse the graph and see which version is built or on the board. Choose <strong>Restore</strong> to keep editing an older version, or <strong>Put on Keyboard</strong> to flash it again.</p>
+      <a href="SPEC.md#firmware-build-and-update-the-keyboard-locally">Keymap history</a>
+    </td>
+  </tr>
+</table>
+
+**Use your own assistant.** Run `:assistant` and copy the MCP setup command. With ALI open, a
+connected client can read the keymap, explain what’s on screen, and preview or apply a batch of
+edits as one undoable change. [Assistant connections](SPEC.md#assistant-connections)
 
 ## Keyboard shortcuts
 
