@@ -14,6 +14,7 @@ app=$stage/AppDir
 
 cargo build --locked --release -p studio
 install -Dm755 "target/release/$bin" "$app/usr/bin/$bin"
+install -Dm755 target/release/ali-layout-shortcut "$app/usr/bin/ali-layout-shortcut"
 ln -s "usr/bin/$bin" "$app/AppRun"
 install -Dm644 "packaging/linux/$bin.desktop" "$app/$id.desktop"
 install -Dm644 "packaging/linux/$bin.png" "$app/$id.png"

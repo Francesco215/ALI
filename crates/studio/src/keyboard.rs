@@ -384,21 +384,47 @@ pub fn paint_keyboard(
     window: &mut Window,
     cx: &mut App,
 ) -> KeyboardTransform {
-    let t = KeyboardTransform::fit(bounds, paint.layout.drawing_bounds());
+    paint_keyboard_frame(bounds, paint, None, window, cx)
+}
+
+pub fn paint_layout_reference(
+    bounds: Bounds<Pixels>,
+    paint: &KeyboardPaint,
+    active: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    paint_keyboard_frame(bounds, paint, Some(active), window, cx);
+}
+
+fn paint_keyboard_frame(
+    bounds: Bounds<Pixels>,
+    paint: &KeyboardPaint,
+    reference_active: Option<bool>,
+    window: &mut Window,
+    cx: &mut App,
+) -> KeyboardTransform {
+    let t = if reference_active.is_some() {
+        KeyboardTransform::fit_padded(bounds, paint.layout.drawing_bounds(), 3.)
+    } else {
+        KeyboardTransform::fit(bounds, paint.layout.drawing_bounds())
+    };
     let scale = t.scale();
+    let is_active = |i| reference_active == Some(true)
+        && paint.labels.get(i).is_some_and(|label: &KeyLabel| !label.muted && !label.main.is_empty());
     // How much of a cap's side shows below its face.
     let side = (scale * 0.055).clamp(2.0, 5.0);
     let lift = |i: usize| if paint.selected == Some(i) { -side * 0.6 } else { 0.0 };
 
     for (i, key) in paint.layout.keys.iter().enumerate() {
-        let selected = paint.selected == Some(i);
+        let selected = paint.selected == Some(i) || is_active(i);
         let marked = paint.marked.get(i).copied().unwrap_or(false);
         let face = if selected {
             color(theme::GREEN)
         } else if paint.hovered == Some(i) {
             color(0x2f344d)
         } else {
-            color(theme::SURFACE)
+            if reference_active.is_some() { theme::alpha(theme::SURFACE, 0.62) } else { color(theme::SURFACE) }
         };
         let dim = paint.dimmed.get(i).copied().unwrap_or(false);
         let fade = |c: Hsla| if dim { c.opacity(0.3) } else { c };
@@ -441,7 +467,7 @@ pub fn paint_keyboard(
         let max_width = ((key.w - 2.0 * KEY_GAP) * scale - 8.0).max(8.0);
         let main_size = (scale * 0.24).clamp(9.0, 17.0);
         let hint_size = (scale * 0.155).clamp(7.0, 11.0);
-        let selected = paint.selected == Some(i);
+        let selected = paint.selected == Some(i) || is_active(i);
         let main_color = if selected {
             color(theme::BG)
         } else if label.muted {

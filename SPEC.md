@@ -85,6 +85,34 @@ Control retained for existing keyboard and assistant workflows. Use
 `--debug-state` with a disposable keymap for native editor smoke checks. The
 Xvfb harness remains the Linux test entry point.
 
+## Layout shortcut
+
+**Keyboard → Layout shortcut → Enable** registers a desktop shortcut and
+starts a small login helper. The default is Ctrl+Option+K on macOS and
+Ctrl+Alt+K on Linux. macOS uses the bundled login item and may ask for approval.
+Linux uses an X11 key grab or the desktop's Global Shortcuts portal on Wayland.
+The desktop can choose a different key combination in its portal dialog.
+**Turn off** removes the login item and stops the helper.
+
+The helper waits for desktop events. The overlay process starts only when
+requested, including when the editor is closed. It reads the saved keyboard
+selection and asks that keyboard for its current ZMK Studio layers, bindings
+and geometry over USB. If the read fails, it can show the last successful
+read for that selection with a **Last seen** label. It never writes keyboard
+settings. `ali --show-layout` is the manual launcher for desktop shortcuts.
+
+The translucent overlay shows all layers at once and closes after four
+seconds. On supported firmware the active layer's assigned keys turn green.
+The shortcut strip below the layer maps shows a tiny keyboard per layer with
+a known shortcut, highlighting only the keys to press. It uses direct layer
+bindings on Base or unrestricted momentary and switch-to-layer combos
+reported by the keyboard. Combo hints are available after a compatible
+firmware update.
+The ZMK module sends layer updates briefly after a read-only request and stays
+quiet during normal typing. ALI adds the layer report to compatible local
+firmware builds using a build-local copy of the Studio message schema. Stock
+Studio firmware can still provide the layout.
+
 ## `zmk_core::keymap`
 
 Parsing uses `tree-sitter` + `tree-sitter-devicetree`. The source text is the

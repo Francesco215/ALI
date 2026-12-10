@@ -23,10 +23,12 @@ use crate::Error;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{connected, find_port, plugged_in};
+pub use macos::{connected, plugged_in};
+#[cfg(target_os = "macos")]
+pub(crate) use macos::find_ports;
 
 /// How the keyboard shows up on USB. ZMK's defaults: 1d50:615e.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct UsbIds {
     pub vid: u16,
     pub pid: u16,
@@ -93,16 +95,20 @@ pub(crate) fn open_serial(tty: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// The keyboard's serial port, when it is plugged in.
-#[cfg(target_os = "linux")]
 pub fn find_port(ids: &UsbIds) -> Option<SerialPort> {
-    let entries = std::fs::read_dir("/sys/class/tty").ok()?;
+    find_ports(ids).into_iter().next()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn find_ports(ids: &UsbIds) -> Vec<SerialPort> {
+    let Ok(entries) = std::fs::read_dir("/sys/class/tty") else { return Vec::new() };
     let mut names: Vec<String> = entries
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.starts_with("ttyACM"))
         .collect();
     names.sort();
-    names.into_iter().find_map(|name| {
+    names.into_iter().filter_map(|name| {
         // .../usb1/1-5/1-5:1.0 is the interface; its parent is the device.
         let interface = std::fs::canonicalize(format!("/sys/class/tty/{name}/device")).ok()?;
         let device = interface.parent()?;
@@ -112,7 +118,7 @@ pub fn find_port(ids: &UsbIds) -> Option<SerialPort> {
         let tty = PathBuf::from("/dev").join(&name);
         let accessible = open_serial(&tty).is_ok();
         Some(SerialPort { tty, accessible })
-    })
+    }).collect()
 }
 
 /// Whether the keyboard (either half) is plugged in over USB.
@@ -152,6 +158,7 @@ fn names_in(devices: &Path, ids: &UsbIds) -> Vec<String> {
 pub fn restart_to_bootloader(tty: &Path) -> Result<(), Error> {
     let file = open_serial(tty)
         .map_err(|e| Error::new(format!("cannot open {}: {e}", tty.display())))?;
+    file.try_lock().map_err(|e| Error::new(format!("{} is busy: {e}", tty.display())))?;
     let fd = file.as_raw_fd();
     let set_speed = |speed: libc::speed_t| -> std::io::Result<()> {
         // SAFETY: fd is open for the life of `file`; termios is plain data.

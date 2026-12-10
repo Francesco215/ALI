@@ -47,23 +47,26 @@ fn css(hex: u32) -> String {
     format!("#{hex:06x}")
 }
 
-/// Load the font and make this the app's theme. Call once, after
-/// `gpui_kit::init`.
-pub fn install(cx: &mut App) {
+pub fn load_font(cx: &App) -> bool {
     let fonts: Vec<Cow<'static, [u8]>> = vec![
         Cow::Borrowed(include_bytes!("../../../data/fonts/JetBrainsMono-Regular.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../../../data/fonts/JetBrainsMono-Bold.ttf").as_slice()),
     ];
     // Without the font the theme keeps the system's: naming a family that
     // isn't there would break text layout.
-    let has_font = match cx.text_system().add_fonts(fonts) {
+    match cx.text_system().add_fonts(fonts) {
         Ok(()) => true,
         Err(err) => {
             eprintln!("could not load the {FONT} font: {err}");
             false
         }
-    };
+    }
+}
 
+/// Load the font and make this the app's theme. Call once, after
+/// `gpui_kit::init`.
+pub fn install(cx: &mut App) {
+    let has_font = load_font(cx);
     let colors: [(&str, String); 46] = [
         ("background", css(BG)),
         ("foreground", css(TEXT)),

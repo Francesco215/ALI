@@ -13,13 +13,13 @@ use crate::Error;
 /// The setup script, built into the binary.
 const SETUP_SCRIPT: &str = include_str!("../../../scripts/zmk-setup.sh");
 
-/// The Zephyr module every local build gets (see `module/`): it lets the
-/// app restart the keyboard into its bootloader over USB.
+/// The Zephyr module for USB restart and Studio layer reporting.
 const MODULE_FILES: &[(&str, &str)] = &[
     ("zephyr/module.yml", include_str!("../module/zephyr/module.yml")),
     ("CMakeLists.txt", include_str!("../module/CMakeLists.txt")),
     ("Kconfig", include_str!("../module/Kconfig")),
     ("src/usb_restart.c", include_str!("../module/src/usb_restart.c")),
+    ("src/active_layer.c", include_str!("../module/src/active_layer.c")),
 ];
 
 /// Something a long-running step reports while it runs.
@@ -229,8 +229,65 @@ impl Toolchain {
             }
         }
         modules.push(self.install_module()?.display().to_string());
+        // The extra module shadows only the message schema for this build.
+        // Keep the upstream workspace and the keyboard's config untouched.
+        if let Some(messages) = self.studio_messages(repo, target)? {
+            modules.push(messages.display().to_string());
+            cmd.arg("-DALI_STUDIO_ACTIVE_LAYER=ON");
+        } else {
+            cmd.arg("-DALI_STUDIO_ACTIVE_LAYER=OFF");
+        }
         cmd.arg(format!("-DZMK_EXTRA_MODULES={}", modules.join(";")));
         Ok(cmd)
+    }
+
+    fn studio_messages(&self, repo: &ConfigRepo, target: &Target) -> Result<Option<PathBuf>, Error> {
+        let workspace = self.workspace();
+        let original = workspace.join("modules/msgs/zmk-studio-messages");
+        let schema = original.join("proto/zmk/keymap.proto");
+        let Ok(source) = std::fs::read_to_string(&schema) else { return Ok(None) };
+        let header = workspace.join("zmk/app/include/zmk/keymap.h");
+        if !std::fs::read_to_string(header).is_ok_and(|text| text.contains("zmk_keymap_layer_index_to_id(")) {
+            return Ok(None);
+        }
+        let markers = [
+            ("oneof request_type {", "bool ali_get_active_layer = 100;\n        bool ali_get_layer_chords = 101;"),
+            ("oneof response_type {", "uint32 ali_get_active_layer = 100;\n        AliLayerChords ali_get_layer_chords = 101;"),
+            ("oneof notification_type {", "uint32 ali_active_layer = 100;"),
+        ];
+        if source.contains("= 100;") || source.contains("= 101;")
+            || markers.iter().any(|(marker, _)| !source.contains(marker)) {
+            return Ok(None);
+        }
+        let mut patched = markers.iter().fold(source, |source, (marker, field)| {
+            source.replacen(marker, &format!("{marker}\n        {field}"), 1)
+        });
+        patched.push_str("\nmessage AliLayerChord { uint32 layer = 1; repeated uint32 positions = 2; }\nmessage AliLayerChords { repeated AliLayerChord chords = 1; }\n");
+        let dir = self.build_dir(repo, target).with_file_name(format!("{}.studio-messages", target.artifact_name));
+        let stage = || -> std::io::Result<()> {
+            let protocol = dir.join("proto/zmk");
+            std::fs::create_dir_all(&protocol)?;
+            std::fs::create_dir_all(dir.join("zephyr"))?;
+            for entry in std::fs::read_dir(original.join("proto/zmk"))? {
+                let entry = entry?;
+                if entry.file_type()?.is_file() {
+                    let path = entry.path();
+                    let content = if path == schema { patched.as_bytes().to_vec() } else { std::fs::read(path)? };
+                    let output = protocol.join(entry.file_name());
+                    if !std::fs::read(&output).is_ok_and(|old| old == content) {
+                        std::fs::write(output, content)?;
+                    }
+                }
+            }
+            let module = dir.join("zephyr/module.yml");
+            let declaration = b"name: zmk-studio-messages\n";
+            if !std::fs::read(&module).is_ok_and(|old| old == declaration) {
+                std::fs::write(module, declaration)?;
+            }
+            Ok(())
+        };
+        stage().map_err(|error| Error::new(format!("Couldn't prepare Studio layer reporting: {error}")))?;
+        Ok(Some(dir))
     }
 
     /// How `target` shows up on USB, from its last build (ZMK's defaults

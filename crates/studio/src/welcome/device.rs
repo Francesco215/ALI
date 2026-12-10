@@ -54,7 +54,7 @@ pub(super) fn save(snapshot: Snapshot) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn binding_text(binding: &Binding, snapshot: &Snapshot, layer_indices: &BTreeMap<u32, u32>) -> String {
+pub(crate) fn binding_text(binding: &Binding, snapshot: &Snapshot, layer_indices: &BTreeMap<u32, u32>) -> String {
     let behavior = snapshot.behaviors.get(&binding.behavior_id).map(|s| s.to_ascii_lowercase());
     let (label, cells) = match behavior.as_deref() {
         Some("key press") => return format!("&kp {}", keycode(binding.param1)),
@@ -73,7 +73,24 @@ fn binding_text(binding: &Binding, snapshot: &Snapshot, layer_indices: &BTreeMap
     }
 }
 
-fn keycode(value: u32) -> String {
+pub(crate) fn keycode(value: u32) -> String {
+    let modifiers = value >> 24;
+    if modifiers != 0 {
+        let usage = value & 0x00ff_ffff;
+        if modifiers == 2 || modifiers == 32 {
+            let symbol = match usage {
+                0x07001e..=0x070027 => Some(["EXCL", "AT", "HASH", "DLLR", "PRCNT", "CARET", "AMPS", "STAR",
+                    "LPAR", "RPAR"][(usage - 0x07001e) as usize]),
+                0x07002d..=0x070038 => Some(["UNDER", "PLUS", "LBRC", "RBRC", "PIPE", "NUHS", "COLON", "DQT",
+                    "TILDE", "LT", "GT", "QMARK"][(usage - 0x07002d) as usize]),
+                _ => None,
+            };
+            if let Some(symbol) = symbol { return symbol.into() }
+        }
+        return ["LC", "LS", "LA", "LG", "RC", "RS", "RA", "RG"].into_iter().enumerate()
+            .filter(|(index, _)| modifiers & (1 << index) != 0)
+            .fold(keycode(usage), |key, (_, modifier)| format!("{modifier}({key})"));
+    }
     match value {
         0x070004..=0x07001d => char::from(b'A' + (value - 0x070004) as u8).to_string(),
         0x07001e..=0x070026 => format!("N{}", value - 0x07001e + 1),
@@ -83,6 +100,20 @@ fn keycode(value: u32) -> String {
         0x07002a => "BSPC".into(),
         0x07002b => "TAB".into(),
         0x07002c => "SPACE".into(),
+        0x07002d..=0x070038 => ["MINUS", "EQUAL", "LBKT", "RBKT", "BSLH", "NUHS", "SEMI", "SQT",
+            "GRAVE", "COMMA", "DOT", "SLASH"][(value - 0x07002d) as usize].into(),
+        0x070039 => "CAPS".into(),
+        0x07003a..=0x070045 => format!("F{}", value - 0x07003a + 1),
+        0x070049..=0x070052 => ["INS", "HOME", "PG_UP", "DEL", "END", "PG_DN", "RIGHT", "LEFT", "DOWN", "UP"]
+            [(value - 0x070049) as usize].into(),
+        0x070054..=0x070058 => ["KP_SLASH", "KP_MULTIPLY", "KP_MINUS", "KP_PLUS", "KP_ENTER"]
+            [(value - 0x070054) as usize].into(),
+        0x070059..=0x070061 => format!("KP_N{}", value - 0x070059 + 1),
+        0x070062 => "KP_N0".into(),
+        0x070063 => "KP_DOT".into(),
+        0x070068..=0x070073 => format!("F{}", value - 0x070068 + 13),
+        0x0700e0..=0x0700e7 => ["LCTRL", "LSHFT", "LALT", "LGUI", "RCTRL", "RSHFT", "RALT", "RGUI"]
+            [(value - 0x0700e0) as usize].into(),
         _ => format!("0x{value:x}"),
     }
 }

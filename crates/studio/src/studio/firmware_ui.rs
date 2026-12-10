@@ -2,6 +2,7 @@
 //! screen, the setup dialog, the Keyboard pane and the History pane.
 
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::base::Disableable as _;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
@@ -14,6 +15,7 @@ use super::Studio;
 use super::repository::RepositorySettings;
 use crate::firmware::{Access, BuildState, FlashState, PillKind, SetupState, Wait, ago};
 use crate::illustration::{self, Scene};
+use crate::layout_shortcut::{self, Status as ShortcutStatus};
 use crate::settings::Settings;
 use crate::theme::{self, color};
 use crate::tui::{self, pane};
@@ -728,7 +730,7 @@ impl Studio {
                 .child(div().w_24().flex_none().whitespace_nowrap().text_color(color(theme::TEXT_DIM)).child(label))
                 .child(div().flex_1().min_w_0().child(value))
         };
-        let mut section = v_flex().w_full().gap_2();
+        let mut section = v_flex().w_full().gap_2().child(self.render_layout_shortcut(view));
         let Some(repo) = &self.fw.repo else { return section };
         let target = self.fw.target.as_ref().map(|t| t.name().to_string()).unwrap_or_else(|| "none".into());
         let on_kb = match &self.fw.on_keyboard {
@@ -776,6 +778,41 @@ impl Studio {
                     }),
             );
         }
+        section
+    }
+
+    fn render_layout_shortcut(&self, view: &WeakEntity<Self>) -> Div {
+        let status = layout_shortcut::status();
+        let enabled = layout_shortcut::enabled(status);
+        let view = view.clone();
+        let description: String = match status {
+            ShortcutStatus::Off => "Show your layout over other apps, even when ALI is closed.".into(),
+            ShortcutStatus::Enabled => format!("Press {} in any app.", layout_shortcut::hint()),
+            #[cfg(target_os = "macos")]
+            ShortcutStatus::Approval => "Allow ALI Layout Shortcut in Login Items.".into(),
+            ShortcutStatus::Unavailable => "Available in the installed ALI app.".into(),
+        };
+        #[cfg(target_os = "linux")]
+        let description = if enabled { layout_shortcut::error().unwrap_or(description) } else { description };
+        let section = h_flex().items_start().gap_3()
+            .child(v_flex().flex_1().min_w_0().gap_1()
+                .child(tui::screen_text("Layout shortcut"))
+                .child(div().text_xs().text_color(color(theme::TEXT_SOFT)).child(tui::screen_text(description))))
+            .child(tui::text_action(
+                "layout-shortcut-enable", if enabled { "Turn off" } else { "Enable" }, theme::GREEN,
+            ).disabled(status == ShortcutStatus::Unavailable).on_click(move |_, _, cx| {
+                view.update(cx, |studio, cx| {
+                    if let Err(message) = layout_shortcut::set_enabled(!enabled, &studio.fw.usb_ids()) {
+                        studio.status = message;
+                    }
+                    cx.notify();
+                }).ok();
+            }));
+        #[cfg(target_os = "macos")]
+        let section = section.when(status == ShortcutStatus::Approval, |row| {
+            row.child(tui::text_action("layout-shortcut-approval", "Open Login Items", theme::BLUE)
+                .on_click(|_, _, _| layout_shortcut::open_settings()))
+        });
         section
     }
 }
