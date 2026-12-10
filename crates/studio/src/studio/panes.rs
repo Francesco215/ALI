@@ -207,11 +207,11 @@ impl Studio {
         let (instruction, finished) = if !tour.picked {
             ("Click a key to change what it does.", false)
         } else if !tour.edited {
-            ("Press Enter to edit the selected key.", false)
+            ("Choose what the key should do, then apply the change.", false)
         } else if sends && !tour.sent {
-            ("Type :flash to send your change to the keyboard.", false)
+            ("Press Ctrl+U to send your change to the keyboard.", false)
         } else if !sends && (self.undo.is_empty() || self.dirty()) {
-            ("Type :w to save your change.", false)
+            ("Press Ctrl+S to save your change.", false)
         } else {
             ("Your first change is complete.", true)
         };
@@ -292,15 +292,12 @@ impl Studio {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    // Clicks on the keyboard never take the keys away from it.
+                    // Focus the edit field for this key, not the drawing.
                     window.prevent_default();
                     if let Some(index) = this.key_at(event.position) {
-                        this.line = None;
-                        this.select_key(index, cx);
-                        if event.click_count > 1 {
+                        if event.click_count == 1 {
+                            this.select_key(index, cx);
                             this.open_editor(window, cx);
-                        } else {
-                            this.focus_editor(window, cx);
                         }
                     }
                 }),
@@ -349,13 +346,16 @@ impl Studio {
     pub(super) fn render_keymap_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tour = self.render_tour(cx);
         let keyboard = self.render_keyboard(window, cx);
+        let text = tui::editor_text(window);
+        let editor = self.render_key_editor(text, cx);
         let body = v_flex()
             .flex_1()
             .min_h_0()
             .w_full()
             .children(tour)
-            .child(keyboard);
-        editor_pane("Keymap", theme::BLUE, tui::editor_text(window), body)
+            .child(keyboard)
+            .children(editor);
+        editor_pane("Keymap", theme::BLUE, text, body)
             .flex_1().min_h(px(120.)).w_full().into_any_element()
     }
 
@@ -368,6 +368,7 @@ impl Studio {
         window.open_dialog(cx, move |dialog, _, _| {
             let edit = view.clone();
             let capture = view.clone();
+            let close = view.clone();
             let details = v_flex().gap_1().child(div().text_sm().child(words.clone()))
                 .when_some(binding.as_ref(), |d, binding| {
                     let spec = zmk_core::behaviors::behavior(&binding.behavior);
@@ -379,7 +380,11 @@ impl Studio {
                         .child(tui::row("behavior", binding.behavior.clone(), theme::AMBER))
                         .children(parameters)
                 });
-            dialog.title(format!("Key {index} details")).child(details).footer(
+            dialog.title(format!("Key {index} details"))
+                .on_close(move |_, window, cx| {
+                    close.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
+                })
+                .child(details).footer(
                 DialogFooter::new()
                     .child(Button::new("capture").ghost().label("Press a key").tooltip("Press a key (Ctrl+K)")
                         .on_click(move |_, window, cx| {

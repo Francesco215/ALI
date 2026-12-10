@@ -1,18 +1,38 @@
-//! The key editor's search: what can go on a key, then the parameters a
-//! behavior asks for, one at a time. Also says in plain words what a binding
-//! does. No UI here.
+//! Labels, fields and search results for editing a key. No UI here.
 
 use zmk_core::behaviors::{self, Behavior};
 use zmk_core::keycodes::KeycodeCatalog;
-use zmk_core::keymap::Binding;
+use zmk_core::keymap::{Binding, Keymap};
 
 /// How many keycodes a search lists.
 pub const LIMIT: usize = 50;
 
 /// The behaviors in the order they are offered before anything is typed.
 const OFFERED: &[&str] = &[
-    "&kp", "&mt", "&lt", "&mo", "&tog", "&sl", "&to", "&sk", "&trans", "&none", "&bt", "&out", "&caps_word",
-    "&key_repeat", "&rgb_ug", "&bl", "&ext_power", "&reset", "&bootloader",
+    "&kp",
+    "&mt",
+    "&lt",
+    "&mo",
+    "&tog",
+    "&sl",
+    "&to",
+    "&sk",
+    "&kt",
+    "&trans",
+    "&none",
+    "&bt",
+    "&mkp",
+    "&mmv",
+    "&msc",
+    "&out",
+    "&caps_word",
+    "&key_repeat",
+    "&gresc",
+    "&rgb_ug",
+    "&bl",
+    "&ext_power",
+    "&reset",
+    "&bootloader",
 ];
 
 const MODIFIERS: &[(&str, &str)] = &[
@@ -26,16 +46,6 @@ const MODIFIERS: &[(&str, &str)] = &[
     ("RGUI", "Right Super / Command"),
 ];
 
-/// What is being picked.
-#[derive(Clone, Default)]
-pub enum Step {
-    /// What the key does.
-    #[default]
-    Pick,
-    /// The next parameter of `behavior`; `values` are the ones chosen so far.
-    Param { behavior: &'static Behavior, values: Vec<String> },
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamKind {
     Key,
@@ -45,20 +55,13 @@ pub enum ParamKind {
     Number(&'static [i64]),
 }
 
-/// What the choices depend on, besides what is typed.
-pub struct Context<'a> {
-    pub catalog: &'a KeycodeCatalog,
-    /// Layer names, by number.
-    pub layers: Vec<String>,
-    /// What the key does now.
-    pub current: Option<Binding>,
-}
-
 #[derive(Clone)]
 pub enum Pick {
     Bind(Binding),
     Behavior(&'static Behavior),
+    Named(String),
     Value(String),
+    Source,
 }
 
 #[derive(Clone)]
@@ -70,37 +73,26 @@ pub struct Choice {
     pub pick: Pick,
 }
 
-pub enum Outcome {
-    Next(Step),
-    Done(Binding),
-    Invalid(String),
-}
-
-/// One line saying what a behavior is for.
-pub fn about(behavior: &Behavior) -> String {
+pub fn action_name(behavior: &Behavior) -> &str {
     match behavior.code.as_str() {
-        "&kp" => "press a key",
-        "&mt" => "hold-tap: modifier if held",
-        "&lt" => "layer-tap: layer if held",
-        "&mo" => "layer while held",
-        "&tog" => "layer on or off",
-        "&sl" => "layer for one key",
-        "&to" => "go to a layer",
-        "&sk" => "modifier for one key",
-        "&trans" => "same as layer below",
-        "&none" => "do nothing",
-        "&bt" => "Bluetooth",
+        "&kp" => "Key press",
+        "&mt" => "Tap and hold",
+        "&lt" => "Layer on hold",
+        "&mo" => "Layer while held",
+        "&tog" => "Toggle layer",
+        "&sl" => "Layer for one key",
+        "&to" => "Go to layer",
+        "&sk" => "Sticky key",
+        "&trans" => "Use layer below",
+        "&none" => "Do nothing",
         "&out" => "USB or Bluetooth",
-        "&caps_word" => "caps until you pause",
-        "&key_repeat" => "repeat the last key",
+        "&key_repeat" => "Repeat last key",
         "&rgb_ug" => "RGB lights",
-        "&bl" => "backlight",
-        "&ext_power" => "power to lights",
-        "&reset" => "restart the keyboard",
-        "&bootloader" => "restart for updating",
-        _ => return behavior.name.clone(),
+        "&ext_power" => "External power",
+        "&reset" => "Restart keyboard",
+        "&bootloader" => "Restart for updating",
+        _ => &behavior.name,
     }
-    .to_string()
 }
 
 /// The parameters `behavior` takes, given the ones chosen so far (a command
@@ -127,8 +119,11 @@ pub fn params(behavior: &'static Behavior, values: &[String]) -> Vec<ParamKind> 
 /// "hold", "tap", "layer": the name of parameter `index`.
 pub fn field_name(behavior: &'static Behavior, values: &[String], index: usize) -> String {
     match (behavior.code.as_str(), index) {
-        ("&mt", 0) => "hold".into(),
+        ("&mt", 0) | ("&lt", 0) => "hold".into(),
         ("&mt", 1) | ("&lt", 1) => "tap".into(),
+        ("&bt", 1) => "slot".into(),
+        ("&mkp", 0) => "button".into(),
+        ("&mmv" | "&msc", 0) => "direction".into(),
         _ => match params(behavior, values).get(index) {
             Some(ParamKind::Layer) => "layer".into(),
             Some(ParamKind::Modifier) => "modifier".into(),
@@ -143,226 +138,190 @@ pub fn field_name(behavior: &'static Behavior, values: &[String], index: usize) 
     }
 }
 
-/// What the key has now for parameter `index` of `behavior`, to offer first.
-fn current_value(behavior: &Behavior, index: usize, context: &Context) -> Option<String> {
-    let current = context.current.as_ref()?;
+/// A known behavior whose values can all be shown in the edit row.
+pub fn editable_behavior(binding: &Binding) -> Option<&'static Behavior> {
+    let behavior = behaviors::behavior(&binding.behavior)?;
+    (binding.params.len() <= params(behavior, &binding.params).len()).then_some(behavior)
+}
+
+/// Changing the action keeps values that still mean the same thing, such as a
+/// key press becoming the tap of a hold-tap.
+pub fn change_action(current: &Binding, behavior: &'static Behavior) -> Binding {
     if current.behavior == behavior.code {
-        return current.params.get(index).cloned();
+        return current.clone();
     }
-    // Turning a plain key into a hold-tap keeps its letter on the tap.
-    let tap = matches!((behavior.code.as_str(), index), ("&mt", 1) | ("&lt", 1));
-    (tap && current.behavior == "&kp").then(|| current.params.first().cloned()).flatten()
+    let old = editable_behavior(current).map(|spec| params(spec, &current.params)).unwrap_or_default();
+    let values = params(behavior, &[])
+        .into_iter()
+        .map(|kind| {
+            if matches!(kind, ParamKind::Key | ParamKind::Layer | ParamKind::Modifier) {
+                if let Some(value) = old.iter().position(|k| *k == kind).and_then(|i| current.params.get(i)) {
+                    return value.clone();
+                }
+            }
+            String::new()
+        })
+        .collect();
+    Binding { behavior: behavior.code.clone(), params: values, span: 0..0 }
 }
 
-fn behavior_choice(behavior: &'static Behavior) -> Choice {
-    Choice { name: behavior.code.clone(), about: about(behavior), pick: Pick::Behavior(behavior) }
-}
-
-fn starts_with(text: &str, query: &str) -> bool {
-    text.to_ascii_lowercase().starts_with(query)
+/// Replacing a command replaces the set of fields it takes. In particular
+/// switching away from BT_SEL must never leave the old slot in the binding.
+pub fn set_parameter(binding: &mut Binding, index: usize, value: String) {
+    let Some(behavior) = editable_behavior(binding) else { return };
+    let kinds = params(behavior, &binding.params);
+    let Some(kind) = kinds.get(index) else { return };
+    binding.params.resize(kinds.len(), String::new());
+    if binding.params[index] == value {
+        return;
+    }
+    binding.params[index] = value;
+    if *kind == ParamKind::Command {
+        binding.params.truncate(index + 1);
+        binding.params.resize(params(behavior, &binding.params).len(), String::new());
+    }
 }
 
 fn contains(text: &str, query: &str) -> bool {
     text.to_ascii_lowercase().contains(query)
 }
 
-/// What to list for `query` at `step`.
-pub fn choices(step: &Step, query: &str, context: &Context) -> Vec<Choice> {
-    match step {
-        Step::Pick => pick_choices(query.trim(), context),
-        Step::Param { behavior, values } => param_choices(behavior, values, query.trim(), context),
-    }
+fn written_binding(query: &str) -> Option<Choice> {
+    let binding = Binding::parse(query).ok()?;
+    Some(Choice { name: binding.to_source(), about: "Use as written".into(), pick: Pick::Bind(binding) })
 }
 
-fn pick_choices(query: &str, context: &Context) -> Vec<Choice> {
-    // A whole binding, written out.
-    if query.starts_with('&') {
-        let mut out = Vec::new();
-        if let Ok(binding) = Binding::parse(query) {
-            out.push(Choice { name: binding.to_source(), about: "use exactly this".into(), pick: Pick::Bind(binding) });
+pub fn action_choices(query: &str, keymap: &Keymap, current: &Binding) -> Vec<Choice> {
+    let query = query.trim();
+    let word = query.trim_start_matches('&').replace('_', " ").to_ascii_lowercase();
+    let matches = |name: &str, code: &str| contains(name, &word) || contains(&code.replace('_', " "), &word);
+    let mut actions = Vec::new();
+    for spec in OFFERED.iter().filter_map(|code| behaviors::behavior(code)) {
+        let name = action_name(spec);
+        if matches(name, &spec.code) || contains(&spec.name, &word) {
+            actions.push((
+                spec.code.clone(),
+                Choice { name: name.into(), about: spec.code.clone(), pick: Pick::Behavior(spec) },
+            ));
         }
-        if !query.contains(char::is_whitespace) {
-            let word = query.to_ascii_lowercase();
-            out.extend(behaviors::behaviors().iter().filter(|b| b.code.starts_with(&word)).map(behavior_choice));
-        }
-        return out;
-    }
-    if query.is_empty() {
-        let mut offered: Vec<&'static Behavior> = OFFERED.iter().filter_map(|c| behaviors::behavior(c)).collect();
-        if let Some(current) = &context.current {
-            offered.sort_by_key(|b| b.code != current.behavior);
-        }
-        return offered.into_iter().map(behavior_choice).collect();
     }
 
-    let word = query.to_ascii_lowercase();
-    let exact: Vec<&'static Behavior> =
-        behaviors::behaviors().iter().filter(|b| b.code[1..] == word).collect();
-    let by_code: Vec<&'static Behavior> = behaviors::behaviors()
-        .iter()
-        .filter(|b| word.len() >= 2 && b.code[1..] != word && b.code[1..].starts_with(&word))
-        .collect();
-    let by_word: Vec<&'static Behavior> = behaviors::behaviors()
-        .iter()
-        .filter(|b| {
-            word.len() >= 3
-                && !exact.iter().chain(&by_code).any(|a| a.code == b.code)
-                && format!("{} {}", b.name, about(b)).split([' ', '-', ':']).any(|w| starts_with(w, &word))
-        })
-        .collect();
-    let (starting, other): (Vec<Choice>, Vec<Choice>) = context
-        .catalog
+    let mut named: Vec<_> = keymap.local_behaviors().iter().map(|(label, _)| format!("&{label}")).collect();
+    if behaviors::behavior(&current.behavior).is_none() {
+        named.push(current.behavior.clone());
+    }
+    named.sort_unstable();
+    named.dedup();
+    for code in named {
+        if behaviors::behavior(&code).is_none() && matches("", &code) {
+            let option = Choice { name: code.clone(), about: "Named action".into(), pick: Pick::Named(code.clone()) };
+            actions.push((code, option));
+        }
+    }
+
+    actions.sort_by_key(|(code, _)| {
+        if query.is_empty() {
+            code != &current.behavior
+        } else {
+            !code.trim_start_matches('&').replace('_', " ").eq_ignore_ascii_case(&word)
+        }
+    });
+
+    let mut choices: Vec<Choice> = actions.into_iter().map(|(_, choice)| choice).collect();
+    if query.starts_with('&') && (query.contains(char::is_whitespace) || choices.is_empty()) {
+        if let Some(choice) = written_binding(query) {
+            choices.insert(0, choice);
+        }
+    }
+    if contains("edit binding text zmk source", &word) {
+        choices.push(Choice { name: "Edit binding text".into(), about: "ZMK source".into(), pick: Pick::Source });
+    }
+    choices
+}
+
+pub fn key_choices(query: &str, catalog: &KeycodeCatalog) -> Vec<Choice> {
+    let query = query.trim();
+    if query.starts_with('&') {
+        return written_binding(query).into_iter().collect();
+    }
+    let mut choices: Vec<_> = catalog
         .search(query, LIMIT)
         .into_iter()
         .map(|hit| Choice {
-            about: context.catalog.get(hit.index).description.clone(),
-            pick: Pick::Bind(Binding { behavior: "&kp".into(), params: vec![hit.name.clone()], span: 0..0 }),
+            about: catalog.get(hit.index).description.clone(),
+            pick: Pick::Value(hit.name.clone()),
             name: hit.name,
         })
-        .partition(|c| starts_with(&c.name, &word));
-
-    let mut out: Vec<Choice> = exact.into_iter().map(behavior_choice).collect();
-    // `LC(LS(T))`: a key with modifiers, which no search would find.
-    if query.contains('(') {
-        if let Ok(binding) = Binding::parse(&format!("&kp {query}")) {
-            out.push(Choice { name: query.to_string(), about: "use exactly this".into(), pick: Pick::Bind(binding) });
-        }
+        .collect();
+    if query.contains('(') && Binding::parse(&format!("&kp {query}")).is_ok() {
+        choices
+            .insert(0, Choice { name: query.into(), about: "Use as written".into(), pick: Pick::Value(query.into()) });
     }
-    out.extend(starting);
-    out.extend(by_code.into_iter().map(behavior_choice));
-    out.extend(other);
-    out.extend(by_word.into_iter().map(behavior_choice));
-    out
+    choices
 }
 
-fn param_choices(behavior: &'static Behavior, values: &[String], query: &str, context: &Context) -> Vec<Choice> {
-    let index = values.len();
+fn command_name<'a>(behavior: &'a Behavior, code: &'a str) -> &'a str {
+    match (behavior.code.as_str(), code) {
+        ("&bt", "BT_SEL") => "Switch device",
+        ("&bt", "BT_NXT") => "Next device",
+        ("&bt", "BT_PRV") => "Previous device",
+        ("&bt", "BT_CLR") => "Forget device",
+        ("&mkp", "MB1") => "Left click",
+        ("&mkp", "MB2") => "Right click",
+        ("&mkp", "MB3") => "Middle click",
+        _ => behavior.command(code).map_or(code, |command| command.description.as_str()),
+    }
+}
+
+pub fn display_value(behavior: &'static Behavior, values: &[String], index: usize, layers: &[String]) -> String {
+    let value = values.get(index).map(String::as_str).unwrap_or_default();
+    match params(behavior, values).get(index) {
+        Some(ParamKind::Layer) => {
+            value.parse::<usize>().ok().and_then(|i| layers.get(i)).map(String::as_str).unwrap_or(value)
+        }
+        Some(ParamKind::Modifier) => {
+            MODIFIERS.iter().find(|(code, _)| *code == value).map_or(value, |(_, label)| label)
+        }
+        Some(ParamKind::Command) => command_name(behavior, value),
+        _ => value,
+    }
+    .into()
+}
+
+pub fn parameter_choices(
+    behavior: &'static Behavior,
+    values: &[String],
+    index: usize,
+    layers: &[String],
+    query: &str,
+) -> Vec<Choice> {
     let Some(kind) = params(behavior, values).get(index).copied() else { return Vec::new() };
-    let word = query.to_ascii_lowercase();
-    let current = current_value(behavior, index, context);
-    let value = |name: String, about: String| Choice { pick: Pick::Value(name.clone()), name, about };
-    let mut out: Vec<Choice> = match kind {
-        ParamKind::Key => {
-            let mut out: Vec<Choice> = context
-                .catalog
-                .search(query, LIMIT)
-                .into_iter()
-                .map(|hit| value(hit.name.clone(), context.catalog.get(hit.index).description.clone()))
-                .collect();
-            if query.contains('(') && Binding::parse(&format!("&kp {query}")).is_ok() {
-                out.insert(0, value(query.to_string(), "use exactly this".into()));
-            }
-            out
-        }
-        ParamKind::Modifier => MODIFIERS
-            .iter()
-            .filter(|(code, name)| contains(code, &word) || contains(name, &word))
-            .map(|(code, name)| value(code.to_string(), name.to_string()))
-            .collect(),
-        ParamKind::Layer => context
-            .layers
-            .iter()
-            .enumerate()
-            .filter(|(i, name)| i.to_string().starts_with(&word) || contains(name, &word))
-            .map(|(i, name)| value(i.to_string(), name.clone()))
-            .collect(),
-        ParamKind::Command => behavior
-            .commands
-            .iter()
-            .filter(|c| contains(&c.code, &word) || contains(&c.description, &word))
-            .map(|c| value(c.code.clone(), c.description.clone()))
-            .collect(),
-        ParamKind::Number(allowed) => allowed
-            .iter()
-            .map(|n| n.to_string())
-            .filter(|n| n.starts_with(&word))
-            .map(|n| value(n, String::new()))
-            .collect(),
+    let query = query.trim().to_ascii_lowercase();
+    let choice = |code: &str, label: &str| Choice {
+        pick: Pick::Value(code.into()),
+        name: label.into(),
+        about: if code == label { String::new() } else { code.into() },
     };
-    // Before anything is typed, what the key has now comes first.
-    if let Some(current) = current.filter(|_| query.is_empty()) {
-        match out.iter().position(|c| c.name == current) {
-            Some(i) => {
-                let choice = out.remove(i);
-                out.insert(0, choice);
-            }
-            None => out.insert(0, value(current, "what it is now".into())),
+    let mut out: Vec<_> = match kind {
+        // Key fields use key_choices directly, including bindings written out.
+        ParamKind::Key => Vec::new(),
+        ParamKind::Modifier => MODIFIERS.iter().map(|(code, name)| choice(code, name)).collect(),
+        ParamKind::Layer => layers.iter().enumerate().map(|(i, name)| choice(&i.to_string(), name)).collect(),
+        ParamKind::Command => {
+            behavior.commands.iter().map(|c| choice(&c.code, command_name(behavior, &c.code))).collect()
+        }
+        ParamKind::Number(allowed) => allowed.iter().map(|n| choice(&n.to_string(), &n.to_string())).collect(),
+    };
+    out.retain(|c| contains(&c.name, &query) || contains(&c.about, &query));
+    if let Some(current) = values.get(index).filter(|v| !v.is_empty() && query.is_empty()) {
+        if let Some(i) = out.iter().position(|c| matches!(&c.pick, Pick::Value(value) if value == current)) {
+            let selected = out.remove(i);
+            out.insert(0, selected);
+        } else {
+            out.insert(0, choice(current, &display_value(behavior, values, index, layers)));
         }
     }
     out
-}
-
-/// Whether Enter with nothing typed may take the first choice. It may when
-/// that choice is safe: what the key has now, or the top of a short list the
-/// user was just asked to pick from. Never the first of every key there is
-/// (a repeated Enter would then overwrite keys).
-pub fn enter_takes_first(step: &Step, context: &Context) -> bool {
-    match step {
-        Step::Pick => false,
-        Step::Param { behavior, values } => match params(behavior, values).get(values.len()) {
-            Some(ParamKind::Key) => current_value(behavior, values.len(), context).is_some(),
-            Some(_) => true,
-            None => false,
-        },
-    }
-}
-
-/// What the key would become if `value` were picked at this step and every
-/// parameter still to come kept what the key has now, for the preview. None
-/// when some parameter has nothing to keep.
-pub fn tentative(step: &Step, value: &str, context: &Context) -> Option<Binding> {
-    let Step::Param { behavior, values } = step else { return None };
-    let mut values = values.clone();
-    values.push(value.to_string());
-    while values.len() < params(behavior, &values).len() {
-        values.push(current_value(behavior, values.len(), context)?);
-    }
-    match choose(&Step::Param { behavior, values: values[..values.len() - 1].to_vec() }, &Pick::Value(values.last()?.clone())) {
-        Outcome::Done(binding) => Some(binding),
-        _ => None,
-    }
-}
-
-/// Take `pick` at `step`.
-pub fn choose(step: &Step, pick: &Pick) -> Outcome {
-    let assemble = |behavior: &Behavior, values: &[String]| {
-        let text = std::iter::once(behavior.code.clone()).chain(values.iter().cloned()).collect::<Vec<_>>();
-        match Binding::parse(&text.join(" ")) {
-            Ok(binding) => Outcome::Done(binding),
-            Err(err) => Outcome::Invalid(err.message),
-        }
-    };
-    match (step, pick) {
-        (_, Pick::Bind(binding)) => Outcome::Done(binding.clone()),
-        (_, Pick::Behavior(behavior)) => {
-            if params(behavior, &[]).is_empty() {
-                assemble(behavior, &[])
-            } else {
-                Outcome::Next(Step::Param { behavior, values: Vec::new() })
-            }
-        }
-        (Step::Param { behavior, values }, Pick::Value(value)) => {
-            let mut values = values.clone();
-            values.push(value.clone());
-            if values.len() >= params(behavior, &values).len() {
-                assemble(behavior, &values)
-            } else {
-                Outcome::Next(Step::Param { behavior, values })
-            }
-        }
-        (Step::Pick, Pick::Value(value)) => Outcome::Invalid(format!("`{value}` is not a binding")),
-    }
-}
-
-/// One step back; `None` from the first step (close the editor).
-pub fn back(step: &Step) -> Option<Step> {
-    match step {
-        Step::Pick => None,
-        Step::Param { behavior, values } => Some(match values.split_last() {
-            Some((_, rest)) => Step::Param { behavior, values: rest.to_vec() },
-            None => Step::Pick,
-        }),
-    }
 }
 
 /// "LC(LS(T))" -> "Ctrl+Shift+T"; a symbol keycode -> its character.
@@ -418,139 +377,70 @@ pub fn describe(binding: &Binding, layers: &[String], catalog: &KeycodeCatalog) 
 mod tests {
     use super::*;
 
-    fn context<'a>(catalog: &'a KeycodeCatalog, current: Option<&str>) -> Context<'a> {
-        Context {
-            catalog,
-            layers: vec!["Base".into(), "Lower".into(), "Raise".into()],
-            current: current.map(|c| Binding::parse(c).unwrap()),
+    #[test]
+    fn tap_fields_use_the_keycode_catalog() {
+        let catalog = KeycodeCatalog::bundled();
+        for (query, expected) in [("ent", "ENTER"), ("pgdn", "PG_DN"), ("?", "QMARK")] {
+            let hits = key_choices(query, &catalog);
+            assert!(matches!(&hits[0].pick, Pick::Value(value) if value == expected));
         }
-    }
-
-    fn names(step: &Step, query: &str, context: &Context) -> Vec<String> {
-        choices(step, query, context).into_iter().map(|c| c.name).collect()
-    }
-
-    /// Choose the first match for each query in turn; the binding at the end.
-    fn walk(queries: &[&str], context: &Context) -> String {
-        let mut step = Step::Pick;
-        for (i, query) in queries.iter().enumerate() {
-            let list = choices(&step, query, context);
-            let first = list.first().unwrap_or_else(|| panic!("nothing for {query:?}"));
-            match choose(&step, &first.pick) {
-                Outcome::Next(next) => step = next,
-                Outcome::Done(binding) => {
-                    assert_eq!(i, queries.len() - 1, "finished early at {query:?}");
-                    return binding.to_source();
-                }
-                Outcome::Invalid(why) => panic!("{why}"),
-            }
-        }
-        panic!("not finished");
+        let raw = key_choices("&mo 2", &catalog);
+        assert!(matches!(&raw[0].pick, Pick::Bind(binding) if binding.to_source() == "&mo 2"));
+        let chord = key_choices("LC(LS(T))", &catalog);
+        assert_eq!(chord[0].name, "LC(LS(T))");
     }
 
     #[test]
-    fn typing_a_key_name_binds_it() {
-        let catalog = KeycodeCatalog::bundled();
-        let context = context(&catalog, None);
-        assert_eq!(walk(&["ent"], &context), "&kp ENTER");
-        assert_eq!(walk(&["tab"], &context), "&kp TAB");
-        assert_eq!(walk(&["LC(LS(T))"], &context), "&kp LC(LS(T))");
-        assert_eq!(walk(&["&mo 2"], &context), "&mo 2");
-        assert!(names(&Step::Pick, "&nonsense thing", &context).is_empty() || !names(&Step::Pick, "&nonsense", &context).contains(&"&kp".to_string()));
+    fn changing_action_keeps_the_tap_or_layer_when_compatible() {
+        let current = Binding::parse("&kp F").unwrap();
+        let mut draft = change_action(&current, behaviors::behavior("&mt").unwrap());
+        assert_eq!(draft.params, ["", "F"]);
+
+        set_parameter(&mut draft, 0, "LSHFT".into());
+        set_parameter(&mut draft, 1, "PG_DN".into());
+        assert_eq!(draft.to_source(), "&mt LSHFT PG_DN");
+
+        let mut draft = change_action(&draft, behaviors::behavior("&lt").unwrap());
+        assert_eq!(draft.params, ["", "PG_DN"]);
+        set_parameter(&mut draft, 0, "2".into());
+        assert_eq!(change_action(&draft, behaviors::behavior("&mo").unwrap()).to_source(), "&mo 2");
+        assert_eq!(change_action(&draft, behaviors::behavior("&kp").unwrap()).to_source(), "&kp PG_DN");
     }
 
     #[test]
-    fn behaviors_ask_for_their_parameters() {
-        let catalog = KeycodeCatalog::bundled();
-        let plain = context(&catalog, Some("&kp F"));
-        // The tap is the key's letter, offered first, so Enter keeps it.
-        assert_eq!(walk(&["mt", "lshft", ""], &plain), "&mt LSHFT F");
-        assert_eq!(walk(&["mo", "low"], &plain), "&mo 1");
-        assert_eq!(walk(&["lt", "2", "spa"], &plain), "&lt 2 SPACE");
-        assert_eq!(walk(&["bt", "BT_SEL", "3"], &plain), "&bt BT_SEL 3");
-        assert_eq!(walk(&["bt", "BT_CLR"], &plain), "&bt BT_CLR");
-        assert_eq!(walk(&["trans"], &plain), "&trans");
+    fn changing_bluetooth_command_updates_the_slot_field() {
+        let spec = behaviors::behavior("&bt").unwrap();
+        let mut draft = Binding::parse("&bt BT_SEL 2").unwrap();
+        set_parameter(&mut draft, 0, "BT_SEL".into());
+        assert_eq!(draft.params, ["BT_SEL", "2"]);
+        set_parameter(&mut draft, 0, "BT_NXT".into());
+        assert_eq!(draft.params, ["BT_NXT"]);
+        set_parameter(&mut draft, 0, "BT_SEL".into());
+        assert_eq!(draft.params, ["BT_SEL", ""]);
+        assert_eq!(field_name(spec, &draft.params, 1), "slot");
     }
 
     #[test]
-    fn every_behavior_and_command_assembles_into_a_valid_binding() {
-        let catalog = KeycodeCatalog::bundled();
-        let context = context(&catalog, None);
-        for behavior in behaviors::behaviors() {
-            let commands: Vec<Option<&str>> = match behavior.commands.is_empty() {
-                true => vec![None],
-                false => behavior.commands.iter().map(|c| Some(c.code.as_str())).collect(),
+    fn action_search_finds_friendly_names_codes_and_local_definitions() {
+        let keymap = Keymap::parse(
+            r#"
+            / {
+                behaviors { dance: tap_dance { #binding-cells = <0>; }; };
+                keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; };
             };
-            for command in commands {
-                let mut step = Step::Pick;
-                let mut pick = Pick::Behavior(behavior);
-                let mut tries = 0;
-                loop {
-                    match choose(&step, &pick) {
-                        Outcome::Done(_) => break,
-                        Outcome::Invalid(why) => panic!("{} {command:?}: {why}", behavior.code),
-                        Outcome::Next(next) => step = next,
-                    }
-                    let list = choices(&step, "", &context);
-                    let wanted = match &step {
-                        Step::Param { values, .. } if values.is_empty() => command,
-                        _ => None,
-                    };
-                    pick = match wanted {
-                        Some(code) => Pick::Value(code.to_string()),
-                        None => list.first().expect("a choice").pick.clone(),
-                    };
-                    tries += 1;
-                    assert!(tries < 5);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn before_typing_the_key_s_own_behavior_comes_first() {
-        let catalog = KeycodeCatalog::bundled();
-        let context = context(&catalog, Some("&mt LCTRL A"));
-        assert_eq!(names(&Step::Pick, "", &context)[0], "&mt");
-        let mt = Step::Param { behavior: behaviors::behavior("&mt").unwrap(), values: vec![] };
-        assert_eq!(names(&mt, "", &context)[0], "LCTRL");
-    }
-
-    #[test]
-    fn enter_with_nothing_typed_only_takes_a_safe_choice() {
-        let catalog = KeycodeCatalog::bundled();
-        let letter = context(&catalog, Some("&kp F"));
-        let layer = context(&catalog, Some("&mo 1"));
-        let step = |code: &str, values: &[&str]| Step::Param {
-            behavior: behaviors::behavior(code).unwrap(),
-            values: values.iter().map(|v| v.to_string()).collect(),
-        };
-        assert!(!enter_takes_first(&Step::Pick, &letter));
-        // The key's letter is offered first as the tap.
-        assert!(enter_takes_first(&step("&mt", &["LSHFT"]), &letter));
-        // With no key to keep, the first of all keycodes is not taken.
-        assert!(!enter_takes_first(&step("&mt", &["LSHFT"]), &layer));
-        assert!(enter_takes_first(&step("&mt", &[]), &layer));
-    }
-
-    #[test]
-    fn the_preview_keeps_what_the_key_has_for_the_rest() {
-        let catalog = KeycodeCatalog::bundled();
-        let letter = context(&catalog, Some("&kp F"));
-        let hold = Step::Param { behavior: behaviors::behavior("&mt").unwrap(), values: vec![] };
-        assert_eq!(tentative(&hold, "LSHFT", &letter).map(|b| b.to_source()), Some("&mt LSHFT F".into()));
-        assert!(tentative(&hold, "LSHFT", &context(&catalog, Some("&mo 1"))).is_none());
-        assert!(tentative(&Step::Pick, "A", &letter).is_none());
-    }
-
-    #[test]
-    fn going_back_undoes_one_choice() {
-        let mt = behaviors::behavior("&mt").unwrap();
-        let second = Step::Param { behavior: mt, values: vec!["LSHFT".into()] };
-        let first = back(&second).unwrap();
-        assert!(matches!(&first, Step::Param { values, .. } if values.is_empty()));
-        assert!(matches!(back(&first), Some(Step::Pick)));
-        assert!(back(&Step::Pick).is_none());
+        "#,
+        )
+        .unwrap();
+        let current = keymap.binding(0, 0).unwrap();
+        assert_eq!(action_choices("mt", &keymap, current)[0].name, "Tap and hold");
+        assert_eq!(action_choices("mouse click", &keymap, current)[0].name, "Mouse click");
+        assert!(matches!(&action_choices("dance", &keymap, current)[0].pick, Pick::Named(code) if code == "&dance"));
+        assert!(matches!(&action_choices("binding text", &keymap, current)[0].pick, Pick::Source));
+        assert!(matches!(&action_choices("&lt 2 SPACE", &keymap, current)[0].pick, Pick::Bind(_)));
+        assert_eq!(
+            parameter_choices(behaviors::behavior("&mkp").unwrap(), &[], 0, &[], "right")[0].name,
+            "Right click"
+        );
     }
 
     #[test]

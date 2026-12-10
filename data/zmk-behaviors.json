@@ -62,10 +62,20 @@
     "params": []
   },
   {
+    "code": "&gresc",
+    "name": "Grave Escape",
+    "params": []
+  },
+  {
     "code": "&kp",
     "name": "Key Press",
     "params": ["code"],
     "includes": ["#include <dt-bindings/zmk/keys.h>"]
+  },
+  {
+    "code": "&kt",
+    "name": "Toggle a key",
+    "params": ["code"]
   },
   {
     "code": "&key_repeat",
@@ -81,6 +91,43 @@
     "code": "&mo",
     "name": "Momentary Layer",
     "params": ["layer"]
+  },
+  {
+    "code": "&mkp",
+    "name": "Mouse click",
+    "includes": ["#include <dt-bindings/zmk/pointing.h>"],
+    "params": ["command"],
+    "commands": [
+      {"code": "LCLK", "description": "Left click"},
+      {"code": "RCLK", "description": "Right click"},
+      {"code": "MCLK", "description": "Middle click"},
+      {"code": "MB4", "description": "Back button"},
+      {"code": "MB5", "description": "Forward button"}
+    ]
+  },
+  {
+    "code": "&mmv",
+    "name": "Mouse move",
+    "includes": ["#include <dt-bindings/zmk/pointing.h>"],
+    "params": ["command"],
+    "commands": [
+      {"code": "MOVE_LEFT", "description": "Left"},
+      {"code": "MOVE_RIGHT", "description": "Right"},
+      {"code": "MOVE_UP", "description": "Up"},
+      {"code": "MOVE_DOWN", "description": "Down"}
+    ]
+  },
+  {
+    "code": "&msc",
+    "name": "Mouse scroll",
+    "includes": ["#include <dt-bindings/zmk/pointing.h>"],
+    "params": ["command"],
+    "commands": [
+      {"code": "SCRL_LEFT", "description": "Left"},
+      {"code": "SCRL_RIGHT", "description": "Right"},
+      {"code": "SCRL_UP", "description": "Up"},
+      {"code": "SCRL_DOWN", "description": "Down"}
+    ]
   },
   {
     "code": "&mt",

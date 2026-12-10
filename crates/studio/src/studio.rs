@@ -5,6 +5,7 @@
 mod assistant;
 mod editor;
 mod firmware_ui;
+mod key_editor;
 mod panes;
 
 use std::cell::Cell;
@@ -29,7 +30,8 @@ use crate::keyboard::{KeyLabel, KeyboardTransform, neighbor};
 use crate::save::save_file;
 use crate::theme::{self, color};
 use crate::tui::Mode;
-use editor::{Editor, Line};
+use editor::Line;
+use key_editor::Editor;
 
 /// How many status lines the log keeps.
 const LOG_LIMIT: usize = 200;
@@ -163,7 +165,7 @@ fn art_part(fw: &Firmware) -> crate::illustration::Part {
 
 impl Studio {
     pub fn new(options: StudioOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("type a key or a behavior: esc, mt, mo …"));
+        let search = cx.new(|cx| InputState::new(window, cx));
         let command = cx.new(|cx| InputState::new(window, cx));
         let focus = cx.focus_handle();
 
@@ -351,7 +353,7 @@ impl Studio {
         if self.capturing {
             window.focus(&self.focus, cx);
         } else if self.editor.is_some() {
-            self.search.update(cx, |s, cx| s.focus(window, cx));
+            self.focus_key_editor(window, cx);
         } else if self.line.is_some() {
             self.command.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -469,6 +471,7 @@ impl Studio {
 
     fn select_key(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = Some(index);
+        self.editor = None;
         self.capturing = false;
         if let Some(tour) = &mut self.tour {
             tour.picked = true;
@@ -749,8 +752,9 @@ impl Studio {
     }
 
     fn select_layer(&mut self, layer: usize, cx: &mut Context<Self>) {
-        if layer < self.keymap.layers().len() {
+        if layer != self.layer && layer < self.keymap.layers().len() {
             self.layer = layer;
+            self.editor = None;
             cx.notify();
         }
     }
@@ -961,7 +965,6 @@ impl Render for Studio {
         let left = self.render_left(text, cx);
         let keymap = self.render_keymap_pane(window, cx);
         let history = self.history_open.then(|| self.render_history(cx));
-        let editor = self.render_editor(cx);
         let completions = self.render_completions(cx);
         let hints = self.render_hint_bar(text, cx);
         let update = self.render_update_screen(cx);
@@ -974,8 +977,7 @@ impl Render for Studio {
             .child(status_line)
             .children(conflict)
             .child(
-                // Everything between the status line and the hints: the update
-                // screen and the key editor cover this, not the window's top.
+                // The update screen covers the workspace below the title bar.
                 h_flex()
                     .relative()
                     .flex_1()
@@ -990,7 +992,6 @@ impl Render for Studio {
                     .child(v_flex().flex_1().min_w_0().h_full().child(keymap))
                     .children(history)
                     .children(completions)
-                    .children(editor)
                     .children(update),
             )
             .child(hints)

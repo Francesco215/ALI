@@ -96,9 +96,10 @@ impl Keymap {
     pub fn add_layer(&mut self, display_name: &str) -> Result<(), KeymapError>;
     /// Change (or add) one `display-name` line.
     pub fn rename_layer(&mut self, layer: usize, display_name: &str) -> Result<(), KeymapError>;
-    /// Read-only: `zmk,combos` children, and the names of macro behaviors.
+    /// Read-only: `zmk,combos` children, macro names and locally defined actions.
     pub fn combos(&self) -> &[Combo];
     pub fn macros(&self) -> &[String];
+    pub fn local_behaviors(&self) -> &[(String, usize)];
 }
 ```
 
@@ -319,19 +320,30 @@ checkboxes and dialogs match. Keys are drawn as key caps, not text.
   `F`, `L1` over `SPACE`). On unselected caps, colour says the kind
   (amber hold, purple layer). Clicking uses
   `PhysicalLayout::hit_test`.
-- **Normal mode** (no field focused): click or `h j k l` / arrows select,
-  `enter` or double-click edits, `0`–`9` shows a layer, `/` finds a key, `:`
+- **Normal mode** (no field focused): `h j k l` / arrows select,
+  Enter edits the selection, and a click both selects and edits. `0`–`9`
+  shows a layer, `/` finds a key, `:`
   opens the command line, `u` undoes, `?` lists everything. Ctrl+S save,
   Ctrl+U update the keyboard, Ctrl+H history, Ctrl+O chooser, Ctrl+Z undo,
   Ctrl+K press-to-assign.
-- **Edit mode** (`studio/editor.rs`, `finder.rs`): one search over keycodes
-  and behaviors. `ent` + Enter is `&kp ENTER`; `mt` asks for the hold, then
-  the tap (the key's own letter offered first); a whole binding such as
-  `&mo 2` is accepted as typed. The right side previews the key and says what
-  it does and what will be written. Enter applies and closes, Shift+Enter
-  applies and goes to the next key, Esc goes back a step. Enter with nothing
-  typed never takes the first of the full keycode list (a repeated Enter
-  would overwrite keys).
+- **Edit mode** (`studio/key_editor.rs`, `finder.rs`): a row under the
+  keyboard shows the selected key's action and its current values. On a
+  hold-tap, Tap is focused first, and Hold keeps its value when Tap changes.
+  Typing a key name, alias or symbol opens the fuzzy keycode results below
+  the row. For example, `pgdn` finds `PG_DN`. Click a result or use ↑ and ↓
+  and Enter to apply it and edit the next key, wrapping at the end of the
+  layer. **Apply & next** does the same. A repeated Enter on an untouched
+  key leaves it alone.
+  Click the action or press Alt+A to search for a different action. Changing
+  a key press to a hold-tap keeps the key press as Tap. Matching fields
+  retain their values when the new action uses them. Choices such as
+  Bluetooth commands, slots, mouse buttons and layers use the same search
+  panel. The slot is shown only when the Bluetooth command takes one.
+  Tab and Shift+Tab move between fields. Esc closes the search first,
+  then cancels the draft. Selecting another key or layer discards the draft.
+  Local custom actions can be assigned by name. **Edit binding text** in the
+  action search accepts raw bindings, and a whole binding such as
+  `&mo 2` can also be typed directly in the key search.
 - **Command line** (`commands.rs`), with completions above it: `:w`, `:wq`,
   `:q`, `:flash`, `:manual` (open the folder with the built firmware),
   `:layer <name|n>`, `:layer new <name>`, `:layer rename <name>`,

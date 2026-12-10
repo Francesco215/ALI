@@ -1,6 +1,4 @@
-//! What takes the keys besides normal mode: the key editor (`enter`), and the
-//! line at the bottom for `:` commands and `/` to find a key. Also the hint
-//! bar that line replaces.
+//! The command and find line, help, and the shortcut bar.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -8,28 +6,14 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use zmk_core::behaviors;
 use zmk_core::keymap::Binding;
 
 use super::{AfterPrompt, Studio, StudioEvent, Tour};
 use crate::commands::{self, Command, Completion};
-use crate::finder::{self, Choice, Context as Finding, Outcome, Step};
 use crate::firmware::BuildState;
 use crate::keyboard::KeyLabel;
-use crate::theme::{self, alpha, color};
-use crate::tui::{self, focused_pane};
-
-/// The key editor.
-pub(super) struct Editor {
-    step: Step,
-    choices: Vec<Choice>,
-    highlighted: usize,
-    /// The highlight was moved with the arrows since the list last changed:
-    /// an explicit pick, which Enter takes even with nothing typed.
-    moved: bool,
-    error: Option<String>,
-    scroll: ScrollHandle,
-}
+use crate::theme::{self, color};
+use crate::tui;
 
 /// The line at the bottom, when open.
 pub(super) enum Line {
@@ -49,445 +33,6 @@ pub(super) enum Line {
 }
 
 impl Studio {
-    // --- the key editor ----------------------------------------------------
-
-    pub(super) fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.key_count() == 0 {
-            return;
-        }
-        if self.selected.is_none() {
-            self.select_key(0, cx);
-        }
-        self.line = None;
-        self.capturing = false;
-        self.editor = Some(Editor {
-            step: Step::Pick,
-            choices: Vec::new(),
-            highlighted: 0,
-            moved: false,
-            error: None,
-            scroll: ScrollHandle::new(),
-        });
-        self.start_step(window, cx);
-        self.search.update(cx, |s, cx| s.focus(window, cx));
-        cx.notify();
-    }
-
-    /// A new step: nothing typed, the placeholder saying what is asked.
-    fn start_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else { return };
-        let placeholder = match &editor.step {
-            Step::Pick => "type a key or a behavior: esc, mt, mo …".to_string(),
-            Step::Param { behavior, values } => {
-                format!("type to narrow down the {}", finder::field_name(behavior, values, values.len()))
-            }
-        };
-        self.search.update(cx, |s, cx| {
-            s.set_value("", window, cx);
-            s.set_placeholder(placeholder, window, cx);
-        });
-        self.refresh_choices("");
-    }
-
-    fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor = None;
-        self.focus_editor(window, cx);
-        cx.notify();
-    }
-
-    fn refresh_choices(&mut self, query: &str) {
-        let catalog = self.catalog.clone();
-        let finding = Finding {
-            catalog: &catalog,
-            layers: self.layer_names(),
-            current: self.current_binding().cloned(),
-        };
-        if let Some(editor) = &mut self.editor {
-            editor.choices = finder::choices(&editor.step, query, &finding);
-            editor.highlighted = 0;
-            editor.moved = false;
-            editor.scroll.scroll_to_item(0);
-        }
-    }
-
-    pub(super) fn editor_query_changed(&mut self, query: &str, cx: &mut Context<Self>) {
-        if let Some(editor) = &mut self.editor {
-            editor.error = None;
-            self.refresh_choices(query);
-            cx.notify();
-        }
-    }
-
-    fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else { return };
-        if editor.choices.is_empty() {
-            return;
-        }
-        let last = editor.choices.len() as isize - 1;
-        editor.highlighted = (editor.highlighted as isize + delta).clamp(0, last) as usize;
-        editor.moved = true;
-        editor.scroll.scroll_to_item(editor.highlighted);
-        cx.notify();
-    }
-
-    /// Enter: take the highlighted choice. `advance`: after binding, go on to
-    /// the next key.
-    fn accept(&mut self, advance: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).value().trim().to_string();
-        let catalog = self.catalog.clone();
-        let finding = Finding {
-            catalog: &catalog,
-            layers: self.layer_names(),
-            current: self.current_binding().cloned(),
-        };
-        let Some(editor) = &mut self.editor else { return };
-        if query.is_empty() && !editor.moved && !finder::enter_takes_first(&editor.step, &finding) {
-            editor.error = Some("Type to search, or choose with ↑ ↓".into());
-            cx.notify();
-            return;
-        }
-        let Some(choice) = editor.choices.get(editor.highlighted).cloned() else {
-            editor.error = Some(format!("Nothing matches \"{query}\""));
-            cx.notify();
-            return;
-        };
-        self.apply_choice(&choice, advance, window, cx);
-    }
-
-    fn apply_choice(&mut self, choice: &Choice, advance: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else { return };
-        match finder::choose(&editor.step, &choice.pick) {
-            Outcome::Next(step) => {
-                editor.step = step;
-                editor.error = None;
-                self.start_step(window, cx);
-            }
-            Outcome::Done(binding) => {
-                if self.assign(&binding, cx) {
-                    if advance {
-                        let next = (self.selected.unwrap_or(0) + 1) % self.key_count().max(1);
-                        self.select_key(next, cx);
-                        self.open_editor(window, cx);
-                    } else {
-                        self.close_editor(window, cx);
-                    }
-                } else if let Some(editor) = &mut self.editor {
-                    editor.error = Some(self.status.clone());
-                }
-            }
-            Outcome::Invalid(why) => editor.error = Some(why),
-        }
-        cx.notify();
-    }
-
-    /// Esc: one choice back, then close.
-    fn editor_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else { return };
-        match finder::back(&editor.step) {
-            Some(step) => {
-                editor.step = step;
-                editor.error = None;
-                self.start_step(window, cx);
-                cx.notify();
-            }
-            None => self.close_editor(window, cx),
-        }
-    }
-
-    pub(super) fn editor_keystroke(
-        &mut self,
-        keystroke: &Keystroke,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let m = keystroke.modifiers;
-        if m.control || m.alt || m.platform || m.function {
-            return false;
-        }
-        match keystroke.key.as_str() {
-            "escape" => self.editor_back(window, cx),
-            "up" => self.move_highlight(-1, cx),
-            "down" => self.move_highlight(1, cx),
-            "enter" => self.accept(m.shift, window, cx),
-            "tab" if m.shift => self.editor_back(window, cx),
-            "tab" => self.accept(false, window, cx),
-            "backspace"
-                if self.search.read(cx).value().is_empty()
-                    && matches!(&self.editor, Some(Editor { step: Step::Param { .. }, .. })) =>
-            {
-                self.editor_back(window, cx)
-            }
-            _ => return false,
-        }
-        true
-    }
-
-    /// The binding the highlighted choice would write, if it finishes one;
-    /// and the one it is heading for, keeping the rest of the key as it is.
-    fn previewed(&self) -> (Option<Binding>, Option<Binding>) {
-        let Some(editor) = &self.editor else { return (None, None) };
-        let Some(choice) = editor.choices.get(editor.highlighted) else { return (None, None) };
-        match finder::choose(&editor.step, &choice.pick) {
-            Outcome::Done(binding) => (Some(binding.clone()), Some(binding)),
-            Outcome::Next(_) => {
-                let finding = Finding {
-                    catalog: &self.catalog,
-                    layers: self.layer_names(),
-                    current: self.current_binding().cloned(),
-                };
-                (None, finder::tentative(&editor.step, &choice.name, &finding))
-            }
-            Outcome::Invalid(_) => (None, None),
-        }
-    }
-
-    pub(super) fn render_editor(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let editor = self.editor.as_ref()?;
-        let index = self.selected?;
-        let layers = self.layer_names();
-
-        let (asking, behavior, values) = match &editor.step {
-            Step::Pick => ("behavior".to_string(), None, Vec::new()),
-            Step::Param { behavior, values } => {
-                (finder::field_name(behavior, values, values.len()), Some(*behavior), values.clone())
-            }
-        };
-        let rows = editor.choices.iter().enumerate().map(|(i, choice)| {
-            let current = i == editor.highlighted;
-            h_flex()
-                .id(("choice", i))
-                .w_full()
-                .gap_2()
-                .px(px(18.))
-                .py(px(3.))
-                .text_sm()
-                .cursor_pointer()
-                .when(current, |d| d.bg(color(theme::BG_HIGHLIGHT)))
-                .when(!current, |d| d.hover(|s| s.bg(color(theme::SURFACE))))
-                .child(div().w(px(10.)).flex_none().child(if current { "▸" } else { "" }))
-                .child(
-                    div()
-                        .flex_none()
-                        .min_w(px(96.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(color(if current { theme::AMBER } else { theme::TEXT }))
-                        .child(choice.name.clone()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(color(if current { theme::TEXT } else { theme::TEXT_DIM }))
-                        .child(choice.about.clone()),
-                )
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    // Only the first click of a double click: the list has
-                    // changed under the second.
-                    if event.click_count() > 1 {
-                        return;
-                    }
-                    if let Some(choice) = this.editor.as_ref().and_then(|e| e.choices.get(i)).cloned() {
-                        this.apply_choice(&choice, false, window, cx);
-                    }
-                }))
-        });
-
-        // The right side: what the key will be.
-        let (preview, heading_for) = self.previewed();
-        // What the parameters still to come will keep.
-        let kept: Vec<String> = heading_for.as_ref().map(|b| b.params.clone()).unwrap_or_default();
-        let shown = heading_for.or_else(|| match behavior {
-            Some(_) => None,
-            None => self.current_binding().cloned(),
-        });
-        let label = KeyLabel::for_binding(shown.as_ref(), &self.catalog);
-        let cap = v_flex()
-            .flex_none()
-            .size(px(62.))
-            .items_center()
-            .justify_center()
-            .rounded(px(10.))
-            .border_2()
-            .border_color(color(theme::GREEN))
-            .bg(color(0x2b3a36))
-            .shadow_lg()
-            .overflow_hidden()
-            .children(label.hint.clone().map(|h| div().text_xs().text_color(color(theme::GREEN)).child(h)))
-            .child(div().font_weight(FontWeight::BOLD).text_color(color(0xc3f08a)).child(label.main.clone()));
-        let heading = behavior
-            .map(|b| b.code.clone())
-            .or_else(|| shown.as_ref().map(|b| b.behavior.clone()))
-            .unwrap_or_default();
-        let about = behaviors::behavior(&heading).map(finder::about).unwrap_or_default();
-        let words = match &shown {
-            Some(binding) => finder::describe(binding, &layers, &self.catalog),
-            None => format!("Choose the {asking}."),
-        };
-        let fields = behavior.map(|behavior| {
-            let kinds = finder::params(behavior, &values).len();
-            v_flex().gap(px(8.)).children((0..kinds).map(|i| {
-                let active = i == values.len();
-                let value = values.get(i).cloned().or_else(|| {
-                    let highlighted = editor.choices.get(editor.highlighted)?;
-                    active.then(|| highlighted.name.clone())
-                });
-                // Not asked yet: show what it will keep, dimmed.
-                let later = i > values.len();
-                let value = value.or_else(|| kept.get(i).cloned());
-                h_flex()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .w(px(80.))
-                            .flex_none()
-                            .text_sm()
-                            .text_color(color(theme::TEXT_DIM))
-                            .child(finder::field_name(behavior, &values, i)),
-                    )
-                    .child(
-                        div()
-                            .px(px(10.))
-                            .py(px(2.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .text_sm()
-                            .border_color(color(if active { theme::GREEN } else { theme::BORDER }))
-                            .text_color(color(if active {
-                                theme::GREEN
-                            } else if later {
-                                theme::TEXT_DIM
-                            } else {
-                                theme::TEXT
-                            }))
-                            .child(value.unwrap_or_else(|| "…".into())),
-                    )
-            }))
-        });
-        let writes = preview.as_ref().map(|binding| {
-            h_flex()
-                .gap_1()
-                .flex_wrap()
-                .child("writes")
-                .child(div().text_color(color(theme::AMBER)).child(binding.to_source()))
-                .child(format!("to {}", self.file_name))
-        });
-
-        let contents = v_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap(px(8.))
-                    .px(px(18.))
-                    .pt(px(16.))
-                    .pb(px(8.))
-                    .child(div().flex_none().text_color(color(theme::BLUE)).child(format!("{asking} ›")))
-                    .child(div().flex_1().child(Input::new(&self.search).appearance(false)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(color(theme::TEXT_DIM))
-                            .child(format!("{} choices", editor.choices.len())),
-                    ),
-            )
-            .when_some(editor.error.clone(), |d, error| {
-                d.child(div().flex_none().px(px(18.)).pb(px(6.)).text_xs().text_color(color(theme::RED)).child(error))
-            })
-            .child(div().flex_none().h(px(1.)).w_full().bg(color(theme::BORDER)))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .child(
-                        v_flex()
-                            .id("choices")
-                            .w(relative(0.52))
-                            .h_full()
-                            .py(px(8.))
-                            .overflow_y_scroll()
-                            .track_scroll(&editor.scroll)
-                            .border_r_1()
-                            .border_color(color(theme::BORDER))
-                            .children(rows),
-                    )
-                    .child(
-                        v_flex()
-                            .id("preview")
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .p(px(22.))
-                            .gap(px(16.))
-                            .child(
-                                h_flex()
-                                    .gap(px(16.))
-                                    .child(cap)
-                                    .child(
-                                        v_flex()
-                                            .min_w_0()
-                                            .gap(px(4.))
-                                            .child(
-                                                div()
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(color(theme::AMBER))
-                                                    .child(format!("{heading}  {about}")),
-                                            )
-                                            .child(div().text_sm().text_color(color(theme::TEXT_SOFT)).child(words)),
-                                    ),
-                            )
-                            .children(fields)
-                            .child(
-                                v_flex()
-                                    .text_xs()
-                                    .gap(px(2.))
-                                    .text_color(color(theme::TEXT_DIM))
-                                    .children(writes)
-                                    .child("Your comments and formatting stay as they are."),
-                            ),
-                    ),
-            )
-;
-        let card = focused_pane(format!("Edit key {index} · {}", self.layer_name()), theme::GREEN, contents)
-            .id("editor")
-            .bg(color(theme::BG))
-            .rounded(px(6.))
-            .shadow_lg()
-            .w(px(900.))
-            .max_w(relative(0.96))
-            .h(px(500.))
-            .max_h(relative(0.98))
-            // Clicks in the card stay in it.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-
-        Some(
-            div()
-                .id("editor-backdrop")
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(8.))
-                .bg(alpha(theme::BG_DARK, 0.78))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        window.prevent_default();
-                        this.close_editor(window, cx);
-                    }),
-                )
-                .child(card)
-                .into_any_element(),
-        )
-    }
-
     // --- the line at the bottom ----------------------------------------------
 
     /// `:`, with `prefill` already typed.
@@ -822,8 +367,9 @@ impl Studio {
 
     pub(super) fn open_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         const KEYS: &[(&str, &str)] = &[
-            ("click, h j k l", "select a key"),
-            ("enter, double-click", "edit the key"),
+            ("h j k l, arrows", "select a key"),
+            ("click, enter", "edit the key"),
+            ("alt+a", "change the action while editing"),
             ("right-click a key", "view details or edit"),
             ("0 – 9", "show a layer"),
             ("/", "find a key"),
@@ -889,9 +435,8 @@ impl Studio {
 
     /// What is typed and listed, for `--debug-state`.
     pub(super) fn search_state(&self, cx: &App) -> (String, Vec<String>, usize) {
-        if let Some(editor) = &self.editor {
-            let results = editor.choices.iter().take(10).map(|c| c.name.clone()).collect();
-            return (self.search.read(cx).value().to_string(), results, editor.highlighted);
+        if let Some(state) = self.key_editor_search_state(cx) {
+            return state;
         }
         match &self.line {
             Some(Line::Command { completions, highlighted, .. }) => (
@@ -1005,12 +550,7 @@ impl Studio {
                 .into_any_element();
         }
         if self.editor.is_some() {
-            return bar
-                .child(tui::hint("↑ ↓", "choose"))
-                .child(tui::hint("enter", "apply"))
-                .child(tui::hint("shift-enter", "apply, then next key"))
-                .child(tui::hint("esc", "back"))
-                .into_any_element();
+            return self.render_key_editor_hints(bar);
         }
         let size = text * 0.91;
         let hint = |id, key, label| tui::hint_button(id, key, label).px_0().gap(size * 0.6).text_size(size);
