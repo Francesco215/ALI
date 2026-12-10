@@ -3,8 +3,9 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{FocusableExt as _, h_flex};
+use gpui_kit::component::{FocusableExt as _, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit::base::TestTextExt as _;
@@ -17,10 +18,24 @@ pub fn screen_text(text: impl Into<SharedString>) -> impl IntoElement {
     text.clone().test_text(text)
 }
 
+pub fn page_heading(text: impl Into<SharedString>) -> Div {
+    div().text_xl().font_weight(FontWeight::BOLD).child(screen_text(text))
+}
+
+/// Dialog overlays render beside the shell, so give them the same body size here.
+pub fn open_dialog(
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
+) {
+    window.open_dialog(cx, move |dialog, window, cx| {
+        let width = rems(28.).to_pixels(window.rem_size());
+        build(dialog.text_sm().p_4().w(width), window, cx)
+    });
+}
+
 /// Height of the status line (the window's title bar).
-pub const STATUS_HEIGHT: f32 = 34.0;
-/// Height of the hint bar and the command line.
-pub const HINT_HEIGHT: f32 = 30.0;
+pub const STATUS_HEIGHT: Rems = rems(2.25);
 
 /// What the keys do right now, shown top left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,14 +79,14 @@ impl Mode {
 /// A bordered box with its title set into the top border. Size the returned
 /// element; `body` fills the box.
 pub fn pane(title: impl Into<SharedString>, accent: u32, body: impl IntoElement) -> Div {
-    bordered(title.into(), accent, None, body)
+    bordered(title.into(), accent, false, body)
 }
 
-pub fn editor_pane(title: impl Into<SharedString>, accent: u32, text: Pixels, body: impl IntoElement) -> Div {
-    bordered(title.into(), accent, Some(text), body)
+pub fn editor_pane(title: impl Into<SharedString>, accent: u32, body: impl IntoElement) -> Div {
+    bordered(title.into(), accent, true, body)
 }
 
-fn bordered(title: SharedString, accent: u32, text: Option<Pixels>, body: impl IntoElement) -> Div {
+fn bordered(title: SharedString, accent: u32, strong_border: bool, body: impl IntoElement) -> Div {
     div()
         .relative()
         .flex()
@@ -84,7 +99,7 @@ fn bordered(title: SharedString, accent: u32, text: Option<Pixels>, body: impl I
                 .min_h_0()
                 .w_full()
                 .border_1()
-                .when(text.is_some(), |d| d.border_2())
+                .when(strong_border, |d| d.border_2())
                 .border_color(color(theme::BORDER))
                 .child(body),
         )
@@ -92,26 +107,18 @@ fn bordered(title: SharedString, accent: u32, text: Option<Pixels>, body: impl I
         .child(
             div()
                 .absolute()
-                .top(px(-9.))
-                .left(px(10.))
-                .px(px(6.))
-                .line_height(px(18.))
-                .when_some(text, |d, text| {
-                    d.top(-text * 0.6).line_height(text * 1.2).text_size(text)
-                })
+                .top(rems(-0.625))
+                .left_2()
+                .px_1p5()
+                .line_height(rems(1.25))
                 .bg(color(theme::BG))
                 .text_color(color(accent))
-                .when(text.is_none(), |d| d.text_xs())
+                .text_sm()
                 .font_weight(FontWeight::BOLD)
                 .max_w(relative(0.9))
                 .truncate()
             .child(screen_text(title)),
         )
-}
-
-/// Scale the editor chrome with the available width. Keycap legends are sized by the drawing.
-pub fn editor_text(window: &Window) -> Pixels {
-    (window.viewport_size().width * 0.0155).clamp(px(12.), px(22.))
 }
 
 pub fn button(id: impl Into<ElementId>) -> Button {
@@ -127,11 +134,12 @@ pub fn input(state: &Entity<InputState>) -> Input {
     Input::new(state).appearance(false).border_b_1().border_color(color(theme::BORDER))
 }
 
-pub fn text_action(id: &'static str, label: &'static str, text: Pixels, tone: u32) -> Button {
+pub fn text_action(id: &'static str, label: &'static str, tone: u32) -> Button {
     button(id)
         .text()
-        .accessibility_label(label)
-        .child(div().text_size(text).text_color(color(tone)).child(label))
+        .small()
+        .text_color(color(tone))
+        .label(label)
 }
 
 pub fn mode_badge(mode: Mode) -> Div {
@@ -140,10 +148,10 @@ pub fn mode_badge(mode: Mode) -> Div {
         .h_full()
         .flex()
         .items_center()
-        .px(px(14.))
+        .px_3()
         .bg(color(mode.color()))
         .text_color(color(theme::BG_DARK))
-        .text_xs()
+        .text_sm()
         .font_weight(FontWeight::BOLD)
         .child(mode.label())
 }
@@ -155,7 +163,7 @@ pub fn segment(text: impl Into<SharedString>, text_color: u32) -> Div {
         .h_full()
         .flex()
         .items_center()
-        .px(px(12.))
+        .px_3()
         .text_xs()
         .text_color(color(text_color))
         .whitespace_nowrap()
@@ -166,7 +174,7 @@ pub fn segment(text: impl Into<SharedString>, text_color: u32) -> Div {
 pub fn hint(key: impl Into<SharedString>, label: impl Into<SharedString>) -> Div {
     h_flex()
         .flex_none()
-        .gap(px(6.))
+        .gap_1p5()
         .text_xs()
         .whitespace_nowrap()
         .child(div().text_color(color(theme::BLUE)).child(key.into()))
@@ -185,8 +193,8 @@ pub fn hint_button(
         .role(Role::Button)
         .aria_label(label)
         .test_support()
-        .px(px(6.))
-        .py(px(2.))
+        .px_1p5()
+        .py_0p5()
         .cursor_pointer()
         .hover(|s| s.bg(color(theme::BG_HIGHLIGHT)))
 }
@@ -195,7 +203,7 @@ pub fn hint_button(
 pub fn hint_bar() -> Div {
     h_flex()
         .flex_none()
-        .h(px(HINT_HEIGHT))
+        .h_8()
         .w_full()
         .px(px(8.))
         .gap(px(10.))

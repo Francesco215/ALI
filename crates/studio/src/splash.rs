@@ -30,7 +30,7 @@ pub(super) fn artwork(frame: u8) -> Div {
             }
         }
     }).w(px(223.)).max_w_full().h(px(80.));
-    let name = h_flex().text_size(px(27.)).font_weight(FontWeight::BOLD)
+    let name = h_flex().text_2xl().font_weight(FontWeight::BOLD)
         .text_color(color(theme::TEXT)).child("ALI")
         .child(div().text_color(color(theme::PURPLE)).child("_"));
     v_flex().flex_1().min_h_0().relative().overflow_hidden().items_center().justify_center()

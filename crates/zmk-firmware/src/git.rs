@@ -1,8 +1,8 @@
 //! Local version history: every save is a commit of the keymap file only.
 //! Nothing here ever pushes.
 
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 use crate::Error;
 
@@ -15,6 +15,38 @@ pub struct Commit {
     pub time: i64,
 }
 
+/// A commit and its parents after Git simplifies history for the selected file.
+pub struct HistoryCommit {
+    commit: Commit,
+    parents: Vec<String>,
+}
+
+impl HistoryCommit {
+    pub fn commit(&self) -> &Commit {
+        &self.commit
+    }
+
+    pub fn parents(&self) -> &[String] {
+        &self.parents
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InterruptedOperation {
+    operation: &'static str,
+    files: Vec<String>,
+}
+
+impl InterruptedOperation {
+    pub fn operation(&self) -> &'static str {
+        self.operation
+    }
+
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
+}
+
 fn git(repo: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(repo);
@@ -23,13 +55,17 @@ fn git(repo: &Path) -> Command {
     cmd
 }
 
-fn output(mut cmd: Command) -> Result<String, Error> {
+fn run(mut cmd: Command) -> Result<Output, Error> {
     let out = cmd.output().map_err(|e| Error::new(format!("cannot run git: {e}")))?;
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+        Ok(out)
     } else {
         Err(Error::new(String::from_utf8_lossy(&out.stderr).trim().to_string()))
     }
+}
+
+fn output(cmd: Command) -> Result<String, Error> {
+    Ok(String::from_utf8_lossy(&run(cmd)?.stdout).trim_end().to_owned())
 }
 
 /// Whether `repo` is the top of a git work tree.
@@ -40,6 +76,62 @@ pub fn is_repo(repo: &Path) -> bool {
         (Ok(top), Ok(repo)) => std::fs::canonicalize(top).is_ok_and(|top| top == repo),
         _ => false,
     }
+}
+
+/// Find the work tree containing a file, including an unmerged or deleted file.
+pub fn work_tree(file: &Path) -> Option<PathBuf> {
+    let parent = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut cmd = git(parent);
+    cmd.args(["rev-parse", "--show-toplevel"]);
+    output(cmd).ok().map(PathBuf::from)
+}
+
+/// Report unmerged files and operations that still need to be finished in Git.
+pub fn interrupted_operation(repo: &Path) -> Result<Option<InterruptedOperation>, Error> {
+    let mut cmd = git(repo);
+    cmd.args(["ls-files", "--unmerged", "--full-name", "-z"]);
+    let entries = output(cmd)?;
+    let mut files: Vec<_> = entries.split_terminator('\0')
+        .filter_map(|entry| entry.split_once('\t').map(|(_, file)| file.to_owned()))
+        .collect();
+    files.dedup();
+    let mut cmd = git(repo);
+    cmd.args(["rev-parse", "--absolute-git-dir"]);
+    let dir = PathBuf::from(output(cmd)?);
+    let operation = if dir.join("rebase-merge").exists() || dir.join("rebase-apply").exists() {
+        "rebase"
+    } else if dir.join("MERGE_HEAD").exists() {
+        "merge"
+    } else if dir.join("CHERRY_PICK_HEAD").exists() {
+        "cherry-pick"
+    } else if dir.join("REVERT_HEAD").exists() {
+        "revert"
+    } else if !files.is_empty() {
+        "resolve conflicts"
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(InterruptedOperation { operation, files }))
+}
+
+pub fn remote_urls(repo: &Path) -> Vec<String> {
+    let mut cmd = git(repo);
+    cmd.args(["remote", "-v"]);
+    output(cmd).unwrap_or_default().lines().filter_map(|line| {
+        let (_, fetch) = line.split_once('\t')?;
+        fetch.strip_suffix(" (fetch)").map(str::to_owned)
+    }).collect()
+}
+
+/// Add a remote while preserving existing remote names and settings.
+pub fn add_remote(repo: &Path, url: &str) -> Result<(), Error> {
+    let mut list = git(repo);
+    list.arg("remote");
+    let names = output(list)?;
+    let name = if names.lines().any(|name| name == "origin") { "github" } else { "origin" };
+    let mut cmd = git(repo);
+    cmd.args(["remote", "add", "--", name, url]);
+    output(cmd).map(|_| ())
 }
 
 /// Commit `file` (and nothing else, whatever else is staged) with `message`.
@@ -82,25 +174,44 @@ pub fn log(repo: &Path, file: Option<&Path>, limit: usize) -> Result<Vec<Commit>
         .collect())
 }
 
+/// The current branch's keymap history, with Git's rewritten parent links.
+pub fn history(repo: &Path, file: &Path, limit: usize) -> Result<Vec<HistoryCommit>, Error> {
+    let mut cmd = git(repo);
+    cmd.args([
+        "log", &format!("-n{limit}"), "--topo-order", "--full-history", "--simplify-merges",
+        "--format=%H%x1f%h%x1f%ct%x1f%P%x1f%s", "--",
+    ]).arg(std::path::absolute(file).map_err(|e| Error::new(e.to_string()))?);
+    Ok(output(cmd)?.lines().filter_map(|line| {
+        let mut fields = line.splitn(5, '\x1f');
+        let hash = fields.next()?.to_owned();
+        let short = fields.next()?.to_owned();
+        let time = fields.next()?.parse().ok()?;
+        let parents = fields.next()?.split_whitespace().map(str::to_owned).collect();
+        let subject = fields.next()?.to_owned();
+        Some(HistoryCommit { commit: Commit { hash, short, subject, time }, parents })
+    }).collect())
+}
+
 /// `file`'s content at `commit`.
 pub fn show_file(repo: &Path, commit: &str, file: &Path) -> Result<String, Error> {
     let repo_abs = std::fs::canonicalize(repo).map_err(|e| Error::new(e.to_string()))?;
-    let file_abs = std::fs::canonicalize(file).map_err(|e| Error::new(e.to_string()))?;
+    let file_abs = std::fs::canonicalize(file).or_else(|_| {
+        let parent = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        std::fs::canonicalize(parent).map(|dir| dir.join(file.file_name().unwrap_or_default()))
+    }).map_err(|e| Error::new(e.to_string()))?;
     let rel = file_abs
         .strip_prefix(&repo_abs)
         .map_err(|_| Error::new(format!("{} is not inside {}", file.display(), repo.display())))?;
     let mut cmd = git(repo);
     cmd.arg("show").arg(format!("{commit}:{}", rel.display()));
-    output(cmd).map(|mut s| {
-        s.push('\n');
-        s
-    })
+    String::from_utf8(run(cmd)?.stdout).map_err(|e| Error::new(e.to_string()))
 }
 
 /// The changed lines of `file` in `commit`: ("-old", "+new") lines, no context.
 pub fn diff_lines(repo: &Path, commit: &str, file: &Path) -> Result<Vec<String>, Error> {
     let mut cmd = git(repo);
-    cmd.args(["show", "--format=", "-U0", "--no-color", commit, "--"]).arg(file);
+    cmd.args(["show", "--format=", "--diff-merges=first-parent", "-U0", "--no-color", commit, "--"])
+        .arg(std::path::absolute(file).map_err(|e| Error::new(e.to_string()))?);
     let text = output(cmd)?;
     Ok(text
         .lines()
@@ -150,6 +261,59 @@ mod tests {
         assert_eq!(show_file(&dir, &history[1].hash, &keymap).unwrap(), "a\n");
         assert_eq!(diff_lines(&dir, &history[0].hash, &keymap).unwrap(), ["-a", "+b"]);
         assert!(is_repo(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keymap_graph_retains_both_sides_of_a_merge() {
+        let dir = repo("graph");
+        let keymap = dir.join("k.keymap");
+        let run = |args: &[&str]| output({
+            let mut cmd = git(&dir);
+            cmd.args(args);
+            cmd
+        }).unwrap();
+        std::fs::write(&keymap, "one\n\ntwo\n\nthree\n").unwrap();
+        let base = commit_file(&dir, &keymap, "base").unwrap().unwrap();
+        run(&["switch", "-c", "thumbs"]);
+        std::fs::write(&keymap, "one\n\ntwo\n\nside\n").unwrap();
+        let side = commit_file(&dir, &keymap, "thumbs").unwrap().unwrap();
+        run(&["switch", "-"]);
+        run(&["commit", "--allow-empty", "-m", "unrelated"]);
+        std::fs::write(&keymap, "main\n\ntwo\n\nthree\n").unwrap();
+        let main = commit_file(&dir, &keymap, "main").unwrap().unwrap();
+        run(&["merge", "--no-ff", "-m", "merge thumbs", "thumbs"]);
+        let history = history(&dir, &keymap, 50).unwrap();
+        assert_eq!(history.len(), 4);
+        assert_eq!(history[0].parents(), [main.hash.clone(), side.hash]);
+        let main_row = history.iter().find(|row| row.commit().hash == main.hash).unwrap();
+        assert_eq!(main_row.parents(), [base.hash]);
+        assert_eq!(diff_lines(&dir, &history[0].commit().hash, &keymap).unwrap(), ["-three", "+side"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_conflicted_merge_is_reported_until_it_finishes() {
+        let dir = repo("merge-conflict");
+        let keymap = dir.join("k.keymap");
+        let run = |args: &[&str]| git(&dir).args(args).output().unwrap().status.success();
+        std::fs::write(&keymap, "base\n").unwrap();
+        commit_file(&dir, &keymap, "base").unwrap();
+        assert!(run(&["switch", "-c", "side"]));
+        std::fs::write(&keymap, "side\n").unwrap();
+        commit_file(&dir, &keymap, "side").unwrap();
+        assert!(run(&["switch", "-"]));
+        std::fs::write(&keymap, "main\n").unwrap();
+        commit_file(&dir, &keymap, "main").unwrap();
+        assert!(!run(&["merge", "side"]));
+        let conflict = interrupted_operation(&dir).unwrap().unwrap();
+        assert_eq!(conflict.operation(), "merge");
+        assert_eq!(conflict.files(), ["k.keymap"]);
+        assert_eq!(show_file(&dir, "HEAD", &keymap).unwrap(), "main\n");
+        assert!(run(&["add", "k.keymap"]));
+        assert!(interrupted_operation(&dir).unwrap().unwrap().files().is_empty());
+        assert!(run(&["merge", "--abort"]));
+        assert!(interrupted_operation(&dir).unwrap().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

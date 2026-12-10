@@ -844,7 +844,7 @@ impl Welcome {
                             h_flex()
                                 .gap_2()
                                 .child(div().font_weight(FontWeight::BOLD).child(k.name.clone()))
-                                .child(div().text_sm().text_color(color(theme::TEXT_DIM)).child(k.board.clone())),
+                                .child(div().text_xs().text_color(color(theme::TEXT_DIM)).child(k.board.clone())),
                         )
                         .child(div().text_xs().truncate().text_color(color(theme::TEXT_DIM)).child(tilde(&k.root))),
                 )
@@ -896,13 +896,12 @@ impl Welcome {
             });
         let body = v_flex()
             .w_full()
-            .p(px(14.))
-            .pt(px(18.))
-            .gap(px(8.))
+            .p_4()
+            .gap_2()
             .child(self.keyboard_rows(cx))
             .when_some(self.message.clone(), |d, m| d.child(div().text_sm().text_color(color(theme::RED)).child(m)))
             .child(buttons);
-        centered(pane("Open a keymap", theme::GREEN, body).w(px(720.)).max_w(relative(0.96)))
+        centered(pane("Open a keymap", theme::GREEN, body).w(rems(45.)).max_w(relative(0.96)))
     }
 
     fn render_download(&self, keymap: PathBuf, update: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -925,10 +924,10 @@ impl Welcome {
         let body = v_flex()
             .w_full()
             .items_center()
-            .gap(px(14.))
-            .p(px(24.))
+            .gap_4()
+            .p_6()
             .children(visual)
-            .child(div().text_xl().font_weight(FontWeight::BOLD).text_center().child(title))
+            .child(tui::page_heading(title).text_center())
             .child(div().text_sm().text_color(color(theme::TEXT_SOFT)).text_center().child(text))
             .child(
                 h_flex()
@@ -941,7 +940,7 @@ impl Welcome {
                     )))
                     .child(self.primary(if update { "Update ⏎" } else { "Download (3 GB) ⏎" }, cx)),
             );
-        centered(pane("Build tools", theme::PURPLE, body).w(px(600.)).max_w(relative(0.96)))
+        centered(pane("Build tools", theme::PURPLE, body).w(rems(37.5)).max_w(relative(0.96)))
     }
 
     /// One step: its title, a sentence, what it asks, and back / continue.
@@ -956,16 +955,16 @@ impl Welcome {
         };
         let body = v_flex()
             .w_full()
-            .p(px(24.))
-            .gap(px(18.))
-            .child(div().text_xl().font_weight(FontWeight::BOLD).child(tui::screen_text(title)))
+            .p_6()
+            .gap_4()
+            .child(tui::page_heading(title))
             .child(div().w_full().when(step == Step::Shape && self.preview.is_some(), |d| d.h(px(240.))).child(content))
             .when_some(self.message.clone(), |d, m| {
                 d.child(div().text_sm().text_color(color(theme::RED)).child(m))
             })
             .child(buttons);
         centered(pane(format!("Setup · {} of 3", step.number()), theme::GREEN, body)
-            .w(px(680.)).max_w(relative(0.96)))
+            .w(rems(42.5)).max_w(relative(0.96)))
     }
 
     fn plug_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
@@ -1056,7 +1055,7 @@ impl Welcome {
                 .child(tui::input(&self.address).id("github-address").aria_label("GitHub repository"))
                 .child(
                     div()
-                        .text_xs()
+                        .text_sm()
                         .text_color(color(theme::TEXT_DIM))
                         .child("Paste the GitHub address to download a copy to your home folder."),
                 )
@@ -1281,7 +1280,7 @@ impl Render for Welcome {
                         this.dismiss_splash(window, cx);
                     }
                 }))
-                .child(TitleBar::new().h(px(STATUS_HEIGHT)))
+                .child(TitleBar::new().h(STATUS_HEIGHT))
                 .child(splash::artwork(if cx.reduce_motion() { 0 } else { frame }))
                 .child(h_flex().justify_end().p_2().child(
                     tui::button("skip-splash").ghost().label("Skip intro")
@@ -1311,7 +1310,7 @@ impl Render for Welcome {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.on_key(event, window, cx)))
             .bg(color(theme::BG))
             .text_color(color(theme::TEXT))
-            .child(TitleBar::new().h(px(STATUS_HEIGHT)).pl_0().child(status))
+            .child(TitleBar::new().h(STATUS_HEIGHT).pl_0().child(status))
             .child(page)
             .when(!matches!(self.page, Page::Step(_)), |d| d.child(self.render_hints()))
     }

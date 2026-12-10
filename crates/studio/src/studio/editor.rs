@@ -358,19 +358,18 @@ impl Studio {
             lines.push(("restart", access.into()));
         }
         let view = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        tui::open_dialog(window, cx, move |dialog, window, _| {
             let view = view.clone();
             dialog
                 .title(tui::screen_text(":doctor"))
-                .w(px(640.))
+                .w(rems(40.).to_pixels(window.rem_size()))
                 .on_close(move |_, window, cx| {
                     view.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
                 })
-                .child(v_flex().gap(px(4.)).children(lines.iter().map(|(label, value)| {
+                .child(v_flex().gap_1().children(lines.iter().map(|(label, value)| {
                     h_flex()
-                        .gap(px(10.))
-                        .text_sm()
-                        .child(div().w(px(100.)).flex_none().text_color(color(theme::TEXT_DIM)).child(tui::screen_text(*label)))
+                        .gap_2()
+                        .child(div().w(rems(6.25)).flex_none().text_color(color(theme::TEXT_DIM)).child(tui::screen_text(*label)))
                         .child(div().flex_1().min_w_0().child(tui::screen_text(value.clone())))
                 })))
         });
@@ -394,7 +393,7 @@ impl Studio {
             (crate::agent::SHORTCUT, "assistant setup"),
         ];
         let view = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        tui::open_dialog(window, cx, move |dialog, window, _| {
             let view = view.clone();
             let assistant = view.clone();
             let open_assistant = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -402,16 +401,27 @@ impl Studio {
                 assistant.update(cx, |_, cx| cx.emit(StudioEvent::OpenAssistant)).ok();
             };
             let confirm = open_assistant.clone();
+            let rem = window.rem_size();
+            let columns = window.viewport_size().width >= rem * 50.;
             let line = |key: String, about: &'static str| {
                 h_flex()
-                    .gap(px(10.))
-                    .text_xs()
-                    .child(div().w(px(170.)).flex_none().text_color(color(theme::BLUE)).child(tui::screen_text(key)))
+                    .items_start()
+                    .gap_2()
+                    .child(div().w(rems(10.5)).max_w(relative(0.5)).flex_none()
+                        .text_xs().text_color(color(theme::BLUE)).child(tui::screen_text(key)))
                     .child(div().flex_1().min_w_0().child(tui::screen_text(about)))
+            };
+            let section = |label| {
+                v_flex()
+                    .min_w_0()
+                    .when(columns, |section| section.flex_1())
+                    .when(!columns, |section| section.w_full())
+                    .gap_1()
+                    .child(div().pb_1().font_weight(FontWeight::SEMIBOLD).child(tui::screen_text(label)))
             };
             dialog
                 .title(tui::screen_text("Keys and commands"))
-                .w(px(840.))
+                .w(rems(54.).to_pixels(rem))
                 .on_close(move |_, window, cx| {
                     view.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
                 })
@@ -420,17 +430,13 @@ impl Studio {
                     false
                 })
                 .child(
-                    div().id("help").max_h(px(460.)).overflow_y_scroll().child(
+                    div().id("help").max_h(rems(28.75)).overflow_y_scroll().child(
                         h_flex()
                             .items_start()
-                            .gap(px(24.))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .gap(px(3.))
-                                    .children(KEYS.iter().map(|(k, about)| line(k.to_string(), *about))),
-                            )
-                            .child(v_flex().flex_1().gap(px(3.)).children(commands::COMMANDS.iter().map(|c| {
+                            .when(!columns, |lists| lists.flex_col())
+                            .gap_4()
+                            .child(section("Shortcuts").children(KEYS.iter().map(|(k, about)| line(k.to_string(), about))))
+                            .child(section("Commands").children(commands::COMMANDS.iter().map(|c| {
                                 let args = if c.args.is_empty() { String::new() } else { format!(" {}", c.args) };
                                 line(format!(":{}{args}", c.name), c.about)
                             }))),
@@ -478,14 +484,15 @@ impl Studio {
                 .test_support()
                 .w_full()
                 .gap_4()
-                .px(px(14.))
-                .py(px(3.))
+                .px_3()
+                .py_1()
                 .text_sm()
                 .cursor_pointer()
                 .when(current, |d| d.bg(color(theme::BG_HIGHLIGHT)))
                 .child(
                     div()
-                        .w(px(250.))
+                        .w(rems(15.625))
+                        .max_w(relative(0.55))
                         .flex_none()
                         .truncate()
                         .font_weight(FontWeight::BOLD)
@@ -509,10 +516,10 @@ impl Studio {
             v_flex()
                 .absolute()
                 .bottom_0()
-                .left(px(10.))
-                .w(px(660.))
+                .left_2()
+                .w(rems(41.25))
                 .max_w(relative(0.96))
-                .py(px(6.))
+                .py_1p5()
                 .bg(color(theme::BG_DARK))
                 .border_1()
                 .border_color(color(theme::BORDER))
@@ -521,8 +528,8 @@ impl Studio {
         )
     }
 
-    pub(super) fn render_hint_bar(&self, text: Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let bar = tui::hint_bar().h((text * 1.94).max(px(30.)));
+    pub(super) fn render_hint_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let bar = tui::hint_bar();
         if let Some(line) = &self.line {
             let (prefix, accent) = match line {
                 Line::Command { .. } => (":", theme::AMBER),
@@ -568,10 +575,9 @@ impl Studio {
         if self.configuration.is_some() {
             return bar.child(tui::hint("ctrl-enter", "apply")).child(tui::hint("esc", "cancel")).into_any_element();
         }
-        let size = text * 0.91;
-        let hint = |id, key, label| tui::hint_button(id, key, label).px_0().gap(size * 0.6).text_size(size);
-        bar.px(text * 0.66)
-            .gap(text * 0.94)
+        let hint = |id, key, label| tui::hint_button(id, key, label).px_0();
+        bar.px_3()
+            .gap_3()
             .border_t_2()
             .border_color(color(theme::SURFACE))
             .child(hint("hint-find", "/", "find").on_click(cx.listener(|this, _, window, cx| {
@@ -596,16 +602,16 @@ impl Studio {
                         }),
                 )
             })
-            .when(self.fw.repo.is_some(), |d| {
+            .when(self.fw.repo.is_some() || self.repository.is_some(), |d| {
                 d.child(
-                    tui::text_action("keyboard-details", "Keyboard", size, theme::TEXT_SOFT)
+                    tui::text_action("keyboard-details", "Keyboard", theme::TEXT_SOFT)
                         .tooltip("Keyboard details and settings")
                         .on_click(cx.listener(|this, _, window, cx| this.open_keyboard_details(window, cx))),
                 )
             })
-            .children(self.render_firmware_status(size, cx))
+            .children(self.render_firmware_status(cx))
             .child(
-                tui::text_action("activity", "activity ▾", size, theme::TEXT_SOFT)
+                tui::text_action("activity", "activity ▾", theme::TEXT_SOFT)
                     .tooltip("Activity")
                     .on_click(cx.listener(|this, _, window, cx| this.open_activity(window, cx))),
             )

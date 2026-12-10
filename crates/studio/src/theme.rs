@@ -117,8 +117,8 @@ pub fn install(cx: &mut App) {
     let mut theme = json!({
         "name": NAME,
         "mode": "dark",
-        "font.size": 14,
-        "mono_font.size": 13,
+        "font.size": 16,
+        "mono_font.size": 14,
         "radius": 0,
         "radius.lg": 0,
         "window.radius": 0,

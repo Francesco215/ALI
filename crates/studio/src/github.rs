@@ -57,6 +57,18 @@ fn identity(url: &str) -> String {
     rest.strip_suffix(".git").unwrap_or(&rest).to_lowercase()
 }
 
+/// A safe browser URL and display name for a GitHub remote, without credentials.
+pub fn repository(url: &str) -> Option<(String, String)> {
+    let remote = identity(url);
+    let name = remote.strip_prefix("github.com/")?;
+    let (owner, repo) = name.split_once('/')?;
+    if repo.contains('/') {
+        return None;
+    }
+    let (https, _) = address(&format!("https://github.com/{owner}/{repo}")).ok()?;
+    Some((https.strip_suffix(".git")?.to_owned(), name.to_owned()))
+}
+
 /// The folder under `home` (`repo`, `repo-2`, …) that is already a clone of
 /// `url`.
 pub fn existing_clone(home: &Path, repo: &str, url: &str) -> Option<PathBuf> {

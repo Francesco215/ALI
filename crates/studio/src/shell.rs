@@ -54,7 +54,16 @@ pub fn load(path: &Path, launch: &Launch) -> Result<Loaded, String> {
 }
 
 fn load_with_selection(path: &Path, launch: &Launch, selection: Option<PhysicalLayout>) -> Result<Loaded, String> {
-    let source = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let git = zmk_firmware::git::work_tree(path);
+    let interrupted = git.as_deref().is_some_and(|repo| {
+        zmk_firmware::git::interrupted_operation(repo).ok().flatten().is_some()
+    });
+    // Keep an openable editor for a conflicted file by showing its last committed version.
+    let committed = git.filter(|_| interrupted).and_then(|repo| {
+        zmk_firmware::git::show_file(&repo, "HEAD", path).ok()
+    });
+    let source = committed.map(Ok).unwrap_or_else(|| std::fs::read_to_string(path))
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let keymap = Keymap::parse(&source).map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
     let request = Request::new(path, &keymap);
     let explicit = match selection {
@@ -427,6 +436,7 @@ impl Render for Shell {
         };
         gpui_kit::component::v_flex()
             .size_full()
+            .text_sm()
             .child(div().flex_1().min_h_0().w_full().children(child))
             .when(self.update_ready, |shell| shell.child(div().px_3().py_1()
                 .bg(crate::theme::color(crate::theme::BG_DARK))

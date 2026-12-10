@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::setup_command;
-use crate::tui::screen_text;
+use crate::tui;
 
 struct ActiveSetup(WeakEntity<Setup>);
 
@@ -26,8 +26,8 @@ pub(crate) fn open_setup(socket: Result<PathBuf, String>, window: &mut Window, c
     });
     let view = cx.new(|_| Setup { command });
     cx.set_global(ActiveSetup(view.downgrade()));
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title(screen_text("Assistant setup")).child(view.clone())
+    tui::open_dialog(window, cx, move |dialog, _, _| {
+        dialog.title(tui::screen_text("Assistant setup")).child(view.clone())
     });
 }
 
@@ -51,7 +51,7 @@ impl Render for Setup {
                     .overflow_x_scroll()
                     .bg(cx.theme().muted)
                     .p_3()
-                    .text_sm()
+                    .font_family(cx.theme().mono_font_family.clone())
                     .whitespace_normal()
                     .child(command.clone()),
             )

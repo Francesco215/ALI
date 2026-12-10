@@ -573,12 +573,10 @@ impl Studio {
             .into_any_element()
     }
 
-    pub(super) fn render_key_editor(&self, text: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_key_editor(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let editor = self.editor.as_ref()?;
-        let text = text.min(px(17.));
-        let control_height = text * 1.85;
         let layers = self.layer_names();
-        let row = h_flex().flex_wrap().gap(text * 0.62).px(text * 0.68).py(text * 0.48).children(
+        let row = h_flex().flex_wrap().gap_2().px_3().py_2().children(
             editor.fields().into_iter().map(|field| {
                 let focused = editor.field == field;
                 let label = editor.label(field);
@@ -586,17 +584,17 @@ impl Studio {
                 let show_label = matches!(field, Field::Parameter(_) | Field::Source)
                     && !(editor.draft.behavior == "&kp" && takes_text);
                 if takes_text && focused {
-                    let input = tui::input(&self.search).aria_label(label.clone()).small().text_size(text * 0.9);
+                    let input = tui::input(&self.search).aria_label(label.clone()).small();
                     return h_flex()
                         .gap_2()
                         .min_w_0()
-                        .when(field == Field::Source, |row| row.flex_1().min_w(px(170.)))
+                        .when(field == Field::Source, |row| row.flex_1().min_w(rems(10.5)))
                         .when(show_label, |row| row.child(div().text_color(color(theme::TEXT_SOFT)).child(label)))
                         .child(
                             div()
                                 .min_w_0()
                                 .when(field == Field::Source, |d| d.flex_1())
-                                .when(field != Field::Source, |d| d.w(text * 9.5))
+                                .when(field != Field::Source, |d| d.w(rems(9.)))
                                 .child(input),
                         )
                         .into_any_element();
@@ -610,12 +608,11 @@ impl Studio {
                             tui::button("apply-key")
                                 .text()
                                 .compact()
-                                .h(control_height)
+                                .h_7()
                                 .tab_stop(false)
                                 .accessibility_label(if editor.slot.is_some() { "Use action" } else { "Apply and move to the next key" })
                                 .child(
                                     div()
-                                        .text_size(text * 0.9)
                                         .text_color(color(theme::GREEN))
                                         .when(focused, |d| d.underline())
                                         .child(if editor.slot.is_some() { "Use action ↵" } else { "Apply & next ↵" }),
@@ -651,15 +648,14 @@ impl Studio {
                         tui::button(("key-field", id))
                             .text()
                             .compact()
-                            .h(control_height)
+                            .h_7()
                             .tab_stop(false)
-                            .max_w(text * 14.)
+                            .max_w_56()
                             .accessibility_label(format!("{label}: {value}"))
                             .child(
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(text * 0.9)
                                     .when(field == Field::Action, |d| d.text_color(color(theme::AMBER)))
                                     .when(focused, |d| d.underline())
                                     .child(format!("[{value}]")),
@@ -676,7 +672,7 @@ impl Studio {
             v_flex()
                 .flex_none()
                 .w_full()
-                .text_size(text)
+                .text_sm()
                 .border_t_1()
                 .border_color(color(theme::BORDER))
                 .child(row)
@@ -686,14 +682,14 @@ impl Studio {
                         .clone()
                         .map(|message| div().px_3().pb_2().text_sm().text_color(color(theme::RED)).child(message)),
                 )
-                .children(editor.picker.as_ref().map(|picker| self.render_editor_picker(editor, picker, text, cx)))
+                .children(editor.picker.as_ref().map(|picker| self.render_editor_picker(editor, picker, cx)))
                 .into_any_element(),
         )
     }
 
-    fn render_editor_picker(&self, editor: &Editor, picker: &Picker, text: Pixels, cx: &mut Context<Self>) -> Div {
+    fn render_editor_picker(&self, editor: &Editor, picker: &Picker, cx: &mut Context<Self>) -> Div {
         let labels_in_row = editor.is_key_field(editor.field);
-        let row_height = text * 1.52;
+        const ROW_HEIGHT: f32 = 1.625;
         let rows = picker.choices.iter().enumerate().map(|(index, choice)| {
             let selected = picker.highlighted == index;
             let pick = choice.pick.clone();
@@ -703,14 +699,14 @@ impl Studio {
                 .tab_stop(false)
                 .selected(selected)
                 .w_full()
-                .h(row_height)
+                .h(rems(ROW_HEIGHT))
                 .accessibility_label(format!("{} {}", choice.name, choice.about).trim_end().to_string())
                 .child(
                     h_flex()
                         .w_full()
                         .min_w_0()
                         .gap_2()
-                        .text_size(text * 0.9)
+                        .text_sm()
                         .child(div().w_3().flex_none().child(if selected { "▸" } else { "" }))
                         .child(
                             div()
@@ -749,8 +745,7 @@ impl Studio {
                             div().flex_1().min_w_0().child(
                                 tui::input(&self.search)
                                     .aria_label(editor.label(editor.field))
-                                    .small()
-                                    .text_size(text * 0.9),
+                                    .small(),
                             ),
                         ),
                 )
@@ -758,7 +753,7 @@ impl Studio {
             .child(
                 div()
                     .id("edit-choices")
-                    .h(row_height * 5.)
+                    .h(rems(ROW_HEIGHT * 5.))
                     .overflow_y_scroll()
                     .track_scroll(&picker.scroll)
                     .when(picker.choices.is_empty(), |d| {
