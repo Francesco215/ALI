@@ -141,6 +141,8 @@ fn main() -> ExitCode {
     let launch = args.launch;
     gpui_kit::application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
+        #[cfg(target_os = "macos")]
+        Shell::install_menu(cx);
         theme::install(cx);
         let options = WindowOptions {
             // Match the existing desktop entry so launchers still group this window.
@@ -160,9 +162,8 @@ fn main() -> ExitCode {
                 size(px(1400.), px(900.)),
                 cx,
             ))),
-            // The app draws its own title bar (with the window buttons): GNOME
-            // on Wayland has no server-side decorations, so without one the
-            // window had no close button at all.
+            // GNOME on Wayland needs client-drawn window buttons. The title
+            // bar also leaves room for the native buttons on macOS.
             titlebar: Some(TitlebarOptions {
                 title: Some(APP_NAME.into()),
                 ..component::TitleBar::title_bar_options()

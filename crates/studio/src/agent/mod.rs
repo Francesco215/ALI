@@ -17,7 +17,7 @@ const SERVER: &str = "ali-keymap-studio";
 
 pub fn is_shortcut(keystroke: &gpui_kit::Keystroke) -> bool {
     let m = keystroke.modifiers;
-    m.control && m.shift && !m.alt && !m.platform && keystroke.key.eq_ignore_ascii_case("a")
+    crate::tui::has_command_modifier(m) && m.shift && !m.alt && keystroke.key.eq_ignore_ascii_case("a")
 }
 
 fn setup_command(executable: &Path, socket: &Path) -> String {

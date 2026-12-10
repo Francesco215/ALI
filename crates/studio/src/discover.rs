@@ -24,10 +24,12 @@ const MAX_DEPTH: usize = 4;
 /// Stop after this many folders, so a huge home folder stays quick.
 const MAX_DIRS: usize = 20_000;
 
-/// Where to look: `$ZMK_STUDIO_SEARCH` (`:`-separated), else the home folder.
+/// Use explicit search roots on macOS, where scanning protected folders
+/// can prompt for access before the user has chosen a keymap.
 pub fn search_roots() -> Vec<PathBuf> {
     match std::env::var_os("ZMK_STUDIO_SEARCH").filter(|v| !v.is_empty()) {
         Some(list) => std::env::split_paths(&list).collect(),
+        None if cfg!(target_os = "macos") => Vec::new(),
         None => std::env::var_os("HOME").map(PathBuf::from).into_iter().collect(),
     }
 }

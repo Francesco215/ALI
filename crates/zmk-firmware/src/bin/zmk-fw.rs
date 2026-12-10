@@ -5,7 +5,7 @@
 //!   zmk-fw build <repo> [target|all]   build (default: the keymap's half)
 //!   zmk-fw drives                      list mounted UF2 bootloader drives
 //!   zmk-fw port <repo> [target]        show the keyboard's USB serial port
-//!   zmk-fw rule <repo>                 print the udev rule that lets this user
+//!   zmk-fw rule <repo>                 Linux: print the udev rule that lets this user
 //!                                      restart the keyboard (the app installs it
 //!                                      with pkexec; or: sudo tee …)
 //!   zmk-fw flash <repo> [target]       build, restart into the bootloader
@@ -20,7 +20,10 @@ use zmk_firmware::config::{ConfigRepo, Target};
 use zmk_firmware::toolchain::{Event, Readiness, Toolchain};
 use zmk_firmware::{flash, usb, Error};
 
+#[cfg(target_os = "linux")]
 const USAGE: &str = "usage: zmk-fw targets|setup|build|drives|port|rule|flash <zmk-config repo> [target|all]";
+#[cfg(target_os = "macos")]
+const USAGE: &str = "usage: zmk-fw targets|setup|build|drives|port|flash <zmk-config repo> [target|all]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -83,6 +86,7 @@ fn run(args: &[String]) -> Result<(), Error> {
             println!("toolchain: {:?} ({})", tc.readiness(&repo), tc.home.display());
         }
         "setup" => tc.setup(&repo, &mut report(true))?,
+        #[cfg(target_os = "linux")]
         "rule" => {
             let target = pick(&repo, None)?[0];
             print!("{}", usb::access_rule(&tc.usb_ids(&repo, target)));

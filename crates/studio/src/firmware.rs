@@ -396,7 +396,7 @@ impl Firmware {
                     let mut sh = shared.lock().unwrap();
                     sh.wait = Some(wait);
                     sh.restart_failed = asked.is_some_and(|t| t.elapsed() >= RESTART_TIMEOUT);
-                    if port.is_some() {
+                    if cfg!(target_os = "linux") && port.is_some() {
                         sh.access_missing = Some(port.as_ref().is_some_and(|p| !p.accessible));
                     }
                 }
@@ -410,7 +410,7 @@ impl Firmware {
     /// Ask for the password (pkexec) and install the udev rule that lets
     /// the app restart the keyboard over USB.
     pub fn allow_restarts(&mut self) {
-        if self.access_job.is_some() {
+        if !cfg!(target_os = "linux") || self.access_job.is_some() {
             return;
         }
         let ids = self.usb_ids();
@@ -440,7 +440,10 @@ impl Firmware {
     /// Whether the app can open the keyboard's port (checked at most once a
     /// second, while the sheet is open).
     fn refresh_access(&mut self) -> bool {
-        if self.access_job.is_some() || self.access_checked.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        if !cfg!(target_os = "linux")
+            || self.access_job.is_some()
+            || self.access_checked.is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+        {
             return false;
         }
         self.access_checked = Some(Instant::now());

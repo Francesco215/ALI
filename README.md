@@ -18,6 +18,20 @@ You'll see both jobs on the keycap. Press **Ctrl+S** to save.
 
 ![ALI editing a Corne keymap. The right thumb key shows layer 1 above Space, and the inspector shows its binding.](docs/images/corne-editor.png)
 
+## Install on macOS
+
+On an Apple Silicon Mac with macOS 15 or later, download **ALI-macos-arm64.zip**
+from [Releases](https://github.com/Francesco215/ALI/releases). Unzip it, drag
+**ALI.app** to **Applications**, and open it from there. You can also use the
+Applications folder in your home folder.
+
+ALI checks for updates when it opens. You can also choose **ALI → Check for
+Updates** or type `:update-app` in the editor. When an update is ready, quit and
+reopen ALI. For a private release, sign in with `gh auth login --hostname
+github.com` once to let ALI use your GitHub CLI account. You can also sign in
+to GitHub in your browser, get the ZIP from Releases, and replace ALI.app in
+Applications. Your keymaps and settings stay where they are.
+
 ## Install on Linux
 
 On Ubuntu or Debian with a 64-bit Intel or AMD processor, download
@@ -26,7 +40,15 @@ Open it in your software installer or run `sudo apt install ./ALI-amd64.deb`
 from the download folder. Open **ALI** from your applications menu by its violet
 wing icon, or run `ali`. Install a newer package to update.
 
-For a per-user install on 64-bit Intel or AMD Linux, use the AppImage installer:
+For a per-user install on 64-bit Intel or AMD Linux, use the AppImage installer.
+For a private release, sign in with `gh auth login`, then download and run it.
+
+```sh
+gh release download --repo Francesco215/ALI --pattern install.sh
+bash install.sh
+```
+
+For a public release, the installer is also available directly.
 
 ```sh
 curl -fsSL https://github.com/Francesco215/ALI/releases/latest/download/install.sh | bash
@@ -45,13 +67,17 @@ From a checkout with a built AppImage, run `./scripts/install.sh --local` to ins
 
 ## Run from source
 
-With Rust installed, run this from the checkout on Linux.
+Install current stable Rust. On macOS, install the Xcode Command Line Tools
+with `xcode-select --install` if needed. Then run this from the checkout.
 
 ```sh
 ./run.sh
 ```
 
-The first launch walks you through finding your keyboard and opening its config.
+On first launch, drop your config folder or `.keymap` file into ALI, paste its
+path or GitHub URL, or choose **I just have the keyboard** to open a local copy
+from a USB keyboard running ZMK Studio. A private GitHub config can use your
+existing `gh` sign-in. To edit custom firmware behaviors, open the source config.
 To open your own keymap directly, pass its path. To try the Corne pictured above,
 work on a disposable copy.
 
@@ -64,7 +90,8 @@ cp fixtures/corne.keymap "$demo_dir/corne.keymap"
 ## Around the editor
 
 Click a key to select it or double-click to edit. For a keyboard-only session,
-these shortcuts cover the usual moves.
+these shortcuts cover the usual moves. On macOS, Command works for ALI's
+Control shortcuts.
 
 | What you want to do | Keys |
 | --- | --- |
@@ -101,6 +128,25 @@ operate ALI for you. It can edit keys, layers, combos, macros, layer rules,
 hold-taps and knobs, open keymaps, save, and use **Update Keyboard**. [Assistant tools](SPEC.md#assistant-connections)
 
 ALI is written in Rust with GPUI Kit. [Design and implementation](SPEC.md)
+
+## Package a macOS release
+
+Run `scripts/package-macos.sh` on Apple Silicon to build a test ZIP in
+`target/dist/`. The `ALI packages` workflow also builds a macOS test artifact
+when run manually. To publish a signed, notarized Mac ZIP with a version tag in
+`Francesco215/ALI`, configure these GitHub Actions secrets.
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12` | Base64-encoded Developer ID Application certificate and private key export |
+| `MACOS_CERTIFICATE_PASSWORD` | Password for the `.p12` export |
+| `MACOS_NOTARY_API_KEY` | Base64-encoded App Store Connect team API private key (`.p8`) |
+| `MACOS_NOTARY_KEY_ID` | App Store Connect API key ID |
+| `MACOS_NOTARY_ISSUER` | App Store Connect API issuer ID |
+
+The workflow publishes the Mac ZIP and its checksum with the Linux downloads
+after signing and notarization succeed. Keep the same Apple Developer Team for
+future Mac releases so installed copies can verify their updates.
 
 ## Acknowledgements
 

@@ -36,12 +36,12 @@ newer downloaded packages. The package and desktop entry retain their original
 IDs so upgrades and pinned launchers keep working. The native package also
 keeps the previous executable path as an alias for existing integrations.
 
-The Linux installer downloads the x86_64 AppImage from the latest public release
-of `Francesco215/ALI`, verifies its SHA-256 checksum, and adds a desktop launcher
-with the violet wing icon and an `ali` command under `~/.local/bin`. The
-managed copy lives in `$XDG_DATA_HOME/ali` (normally `~/.local/share/ali`). The
-installed launcher points directly to its icon file, and the app embeds the
-same artwork for X11 window icons.
+The Linux installer downloads the x86_64 AppImage from the latest release of
+`Francesco215/ALI`, using GitHub CLI sign-in when needed. It verifies the SHA-256
+checksum and adds a desktop launcher with the violet wing icon and an `ali`
+command under `~/.local/bin`. The managed copy lives in `$XDG_DATA_HOME/ali`
+(normally `~/.local/share/ali`). The installed launcher points directly to its
+icon file, and the app embeds the same artwork for X11 window icons.
 
 The managed app checks on launch or on `:update-app`. It downloads in the
 background and replaces the executable only after verification. The open session
@@ -57,6 +57,33 @@ crate version. The Linux release workflow builds both packages on Ubuntu 22.04.
 A manual run produces a test artifact. A version tag such as `v0.1.0` runs the
 tests and publishes both packages, the AppImage metadata and `install.sh` on
 GitHub Releases, with the wing icon and an install link in the release notes.
+
+## macOS distribution
+
+ALI builds natively on Apple Silicon. `scripts/package-macos.sh` bundles the
+binary and wing icon as `ALI.app` for macOS 15 or later. It writes
+`ALI-macos-arm64.zip` and its SHA-256 checksum to `target/dist/`. The version in
+the bundle comes from the release tag, or from the studio crate for local builds.
+The macOS job builds and tests on Apple Silicon. A manual run produces a test
+artifact. A version tag in `Francesco215/ALI` publishes the Mac download with
+the Linux packages when Developer ID signing and Apple notarization are configured.
+
+Install the bundle directly in `/Applications` or `~/Applications`. ALI checks
+for updates on launch and through **ALI → Check for Updates** or `:update-app`.
+The updater reads the latest GitHub release, using a local GitHub CLI sign-in
+when needed, and compares its stable version against the bundle. It downloads
+the ZIP and checksum from that version's tag.
+It checks the archive's SHA-256 and verifies the replacement's bundle identity,
+version, Developer ID team and notarization before swapping the two bundles in
+one operation. The editor keeps running and shows when an update is ready.
+Quitting and reopening ALI loads the new version. **ALI → Releases on GitHub**
+opens the download page for manual installs and updates. Keymaps, settings and
+the firmware tools are stored outside the app bundle.
+
+The window uses macOS traffic lights. Command works for ALI shortcuts, with
+Control retained for existing keyboard and assistant workflows. Use
+`--debug-state` with a disposable keymap for native editor smoke checks. The
+Xvfb harness remains the Linux test entry point.
 
 ## `zmk_core::keymap`
 
@@ -277,22 +304,26 @@ screen. The text sizes stay steady.
   two short sentences of guidance. The card scrolls in short windows. The USB drawing shows where the cable
   plugs in, folder and cloud icons distinguish the two keymap sources, and
   a laptop illustration places the build tools on the computer.
-  1. Connect the keyboard. USB detection advances automatically when a keyboard
-     appears. **Choose manually** continues without a device and **Skip setup**
-     (`s`) opens the chooser.
-  2. Confirm the shape. A single discovered keymap opens its shape preview
-     immediately. With zero or multiple candidates, choose key settings first: **On this computer** (the zmk-config repos found under
-     the home folder, depth 4, `$ZMK_STUDIO_SEARCH` overrides; or a folder or
-     `.keymap` picked with `o`) or **On GitHub** (`github.rs`: a pasted
-     address is cloned into the home folder; git is never allowed to prompt,
-     so private repositories work only where git is already signed in;
-     nothing is ever pushed). A folder there that is already a clone of that
-     address is used as it is. While the OS enumerates USB devices, Studio
-     keeps looking and offers manual setup. While local discovery or a remote
-     layout lookup is pending, the card names that operation. GitHub shows a
-     download indicator and asks the user to check their Git credentials if
-     the repository rejects their sign-in. Leaving the GitHub step or editing the address lets
-     the current download finish without taking the user away from their new choice.
+  1. Ask whether the user has their config. **I just have the keyboard**
+     attempts a read over USB using the ZMK Studio protocol. Plugging in a
+     supported keyboard also retries the connection. A successful read opens
+     a local copy of its layers and bindings under the app's settings folder
+     and uses its active physical layout when available. Device-specific
+     bindings keep their numeric parameters. The original source and Git
+     history come from a config. **Open a config** is available if the device
+     cannot be read.
+  2. Open the config and confirm the shape. Drop a folder or `.keymap` file,
+     paste a local path or GitHub URL, or choose **Browse files**. A selected
+     parent folder is searched for configs. One match opens immediately and
+     multiple matches are listed. Linux also searches the home folder to
+     depth 4. Set `$ZMK_STUDIO_SEARCH` to supply explicit search roots on either
+     platform. GitHub repositories are cloned into the home folder, reusing
+     an existing clone of the same repository when present. Git tries existing
+     credentials first and can use a local `gh` sign-in for private GitHub
+     repositories. On macOS, cloning and local history use an installed Git
+     directly when Finder's PATH points to the system launcher. Leaving the
+     GitHub step or editing the address lets the
+     current download finish without taking the user away from their choice.
      **Other key settings…** lets the user switch to another keymap.
      **Choose another shape…** (`n`) opens a gallery of bundled keyboards
      under **Setup · 2 of 3**. Search comes first. The cards have names in
@@ -457,27 +488,29 @@ Update Keyboard explains that and offers **Choose Keyboard…**.
   `-DZMK_CONFIG` pointing at the real config dir). A save during a build
   queues one rebuild. Nothing is ever pushed. Both are checkboxes in
   **Keyboard details**, opened from the footer.
-- **Update Keyboard** (Ctrl+U) saves if needed, builds if the build is not of
-  the saved text, then waits for a UF2 bootloader drive (mounting drives
-  labelled like known bootloaders through `udisksctl`) whose `INFO_UF2.TXT`
-  matches the board, and copies `zmk.uf2` onto it. The drive vanishing after
+- **Update Keyboard** (Ctrl+U, Cmd+U on macOS) saves if needed, builds if the
+  build is not of the saved text, then waits for a UF2 bootloader drive whose
+  `INFO_UF2.TXT` matches the board, and copies `zmk.uf2` onto it. Linux mounts
+  drives labelled like known bootloaders through `udisksctl`. macOS discovers
+  already-mounted FAT volumes in `/Volumes`. The drive vanishing after
   every byte is written is success. While waiting, every 300 ms:
-  - if the build has the restart module and the keyboard's serial port (found
-    in sysfs by the build's `CONFIG_USB_DEVICE_VID/PID/PRODUCT`) can be
-    opened, it is sent the restart signal, once;
+  - if the build has the restart module and the keyboard's serial port can
+    be opened, it is sent the restart signal once. The app matches the build's
+    `CONFIG_USB_DEVICE_VID/PID/PRODUCT` using sysfs on Linux and IOKit on macOS;
   - the sheet shows **Restarting** for up to 6 s after that (or while a
     bootloader drive is appearing), else **Press reset twice** when the
     keyboard is on USB, else **Connect** (plug in the cable).
   Firmware without the module ignores the signal, so the first update from
   here, the right half, and any failure all end at "press reset twice".
-- **Permission**: serial ports are `root:dialout`. When the port exists but
+- **Permission on Linux**: serial ports are `root:dialout`. When the port exists but
   cannot be opened, the sheet offers **Skip the reset button next time →
   Allow…**: pkexec (password) installs
   `/etc/udev/rules.d/70-zmk-keymap-studio.rules` (`TAG+="uaccess"` for the
   keyboard's VID:PID, and `ID_MM_DEVICE_IGNORE` so ModemManager never probes
   it), reloads udev and re-triggers tty devices. Optional: declining keeps
   the reset button. `zmk-fw rule <repo>` prints the rule for a manual
-  `sudo tee`.
+  `sudo tee`. On macOS, the app uses the keyboard's serial callout port when it
+  can open it. The reset button and `:manual` work in both flows.
 - **The update screen** (FLASH mode) covers everything but the status line,
   so the window can be moved and closed: the steps on the left (Prepare, Plug
   in, Restart, Install, Done), the log below, and in the middle an animated

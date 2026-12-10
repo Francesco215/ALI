@@ -1,4 +1,4 @@
-name: Linux packages
+name: ALI packages
 on:
   workflow_dispatch:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  package:
+  package-linux:
     runs-on: ubuntu-22.04
     env:
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -36,9 +36,93 @@ jobs:
           path: target/dist/
           if-no-files-found: error
 
+  package-macos:
+    runs-on: macos-15
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    outputs:
+      signed: ${{ steps.package.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+      - run: cargo test --workspace --locked
+      - run: cargo clean --profile test
+      - name: Package ALI for Apple Silicon
+        id: package
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_API_KEY: ${{ secrets.MACOS_NOTARY_API_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          version=
+          signed=false
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            version=${GITHUB_REF_NAME#v}
+          fi
+          if [[ $GITHUB_REF_TYPE == tag && -n "$MACOS_CERTIFICATE_P12" ]]; then
+            # Use a temporary keychain for the Developer ID Application identity.
+            umask 077
+            signing_dir=$(mktemp -d "$RUNNER_TEMP/ali-signing.XXXXXX")
+            keychain=$signing_dir/ali.keychain-db
+            cleanup() {
+              security delete-keychain "$keychain" || true
+              rm -rf "$signing_dir"
+            }
+            trap cleanup EXIT
+            password=$(openssl rand -hex 32)
+            export MACOS_NOTARY_KEY=$signing_dir/AuthKey.p8
+            printf '%s' "$MACOS_CERTIFICATE_P12" | base64 -D > "$signing_dir/certificate.p12"
+            printf '%s' "$MACOS_NOTARY_API_KEY" | base64 -D > "$MACOS_NOTARY_KEY"
+            test -s "$MACOS_NOTARY_KEY"
+            security create-keychain -p "$password" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$password" "$keychain"
+            security import "$signing_dir/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+            security list-keychains -d user -s "$keychain"
+            export MACOS_SIGNING_KEYCHAIN=$keychain
+            MACOS_SIGNING_IDENTITY=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application:/ { print $2 }')
+            export MACOS_SIGNING_IDENTITY
+            [[ "$MACOS_SIGNING_IDENTITY" =~ ^[[:xdigit:]]{40}$ ]] || { echo 'Expected one Developer ID Application identity.' >&2; exit 1; }
+            rm "$signing_dir/certificate.p12"
+            umask 022
+            signed=true
+          else
+            echo 'The macOS build is available as a test artifact. Configure Apple signing to publish it on a version tag.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          unset MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD MACOS_NOTARY_API_KEY
+          scripts/package-macos.sh "$version"
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+      - name: Verify the Mac download
+        run: |
+          set -euo pipefail
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          cd target/dist
+          shasum -c ALI-macos-arm64.zip.sha256
+          ditto -x -k ALI-macos-arm64.zip "$stage"
+          codesign --verify --strict "$stage/ALI.app"
+          status=0
+          "$stage/ALI.app/Contents/MacOS/ali" --help > "$stage/usage" 2>&1 || status=$?
+          cat "$stage/usage"
+          [[ $status == 2 ]]
+          grep -q '^usage: ali ' "$stage/usage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ALI-macos-arm64
+          path: target/dist/
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
+    needs: [package-linux, package-macos]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -46,6 +130,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ALI-linux-x86_64
+      - uses: actions/download-artifact@v4
+        if: needs.package-macos.outputs.signed == 'true'
+        with:
+          name: ALI-macos-arm64
       - run: |
           release="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
           icon="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/packaging/linux/ali.png"
@@ -56,8 +144,15 @@ jobs:
 
           [Download the portable AppImage]($release/ALI-x86_64.AppImage) for other x86-64 Linux systems.
           EOF
+          assets=(ALI-amd64.deb ALI-x86_64.AppImage ALI-x86_64.AppImage.zsync ALI-x86_64.AppImage.sha256 install.sh)
+          if [[ "$MACOS_SIGNED" == true ]]; then
+            echo >> release-notes.md
+            echo "[**Download ALI for Apple Silicon Macs (.zip)**]($release/ALI-macos-arm64.zip). Unzip it and drag ALI to Applications." >> release-notes.md
+            assets+=(ALI-macos-arm64.zip ALI-macos-arm64.zip.sha256)
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --generate-notes --notes-file release-notes.md \
-            ALI-amd64.deb ALI-x86_64.AppImage ALI-x86_64.AppImage.zsync ALI-x86_64.AppImage.sha256 install.sh
+            "${assets[@]}"
         env:
           GH_TOKEN: ${{ github.token }}
+          MACOS_SIGNED: ${{ needs.package-macos.outputs.signed }}

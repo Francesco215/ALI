@@ -14,12 +14,19 @@
 # show them.
 set -euo pipefail
 
-CONFIG_REPO=$(realpath "${1:?usage: zmk-setup.sh <zmk-config repo>}")
+CONFIG_REPO=$(CDPATH= cd -- "${1:?usage: zmk-setup.sh <zmk-config repo>}" && pwd -P)
 HOME_DIR=${ZMK_STUDIO_HOME:-$HOME/.cache/zmk-keymap-studio}
 PYTHON_VERSION=${ZMK_STUDIO_PYTHON:-3.12}
 VENV=$HOME_DIR/venv
 WS=$HOME_DIR/workspace
 SDK_ROOT=$HOME_DIR/sdk
+case "$(uname -s) $(uname -m)" in
+    'Linux x86_64') SDK_HOST=linux-x86_64 ;;
+    'Linux aarch64') SDK_HOST=linux-aarch64 ;;
+    'Darwin arm64') SDK_HOST=macos-aarch64 ;;
+    'Darwin x86_64') SDK_HOST=macos-x86_64 ;;
+    *) echo "error: the Zephyr SDK is unavailable for $(uname -s) $(uname -m)" >&2; exit 1 ;;
+esac
 
 step() { echo "==> $*"; }
 
@@ -27,6 +34,10 @@ step() { echo "==> $*"; }
 # Started from a desktop launcher, PATH may lack the per-user bin folders
 # that uv's installer uses.
 export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+# Finder doesn't inherit Homebrew's PATH from a login shell.
+if [[ $SDK_HOST == macos-* ]]; then
+    export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+fi
 command -v uv >/dev/null || { echo "error: the uv Python installer is needed: see https://docs.astral.sh/uv/" >&2; exit 1; }
 mkdir -p "$HOME_DIR"
 
@@ -80,7 +91,11 @@ step "Zephyr SDK $SDK_VERSION (ARM toolchain)"
 if [[ ! -x $SDK_DIR/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc ]]; then
     mkdir -p "$SDK_ROOT"
     base=https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v$SDK_VERSION
-    tarball=zephyr-sdk-${SDK_VERSION}_linux-x86_64_minimal.tar.xz
+    case $SDK_VERSION in
+        0.15.*) archive_ext=tar.gz ;;
+        *) archive_ext=tar.xz ;;
+    esac
+    tarball=zephyr-sdk-${SDK_VERSION}_${SDK_HOST}_minimal.$archive_ext
     curl -fL --retry 3 -o "$SDK_ROOT/$tarball" "$base/$tarball"
     tar -xf "$SDK_ROOT/$tarball" -C "$SDK_ROOT"
     rm "$SDK_ROOT/$tarball"

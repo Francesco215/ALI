@@ -51,7 +51,7 @@ impl Studio {
                     .hover(|s| s.bg(color(theme::BG_HIGHLIGHT)))
                     .child(div().min_w_0().truncate().child(file))
                     .child(div().flex_none().text_color(color(theme::TEXT_SOFT)).child("▾"))
-                    .tooltip(|window, cx| Tooltip::new("Choose keyboard (Ctrl+O)").build(window, cx))
+                    .tooltip(|window, cx| Tooltip::new(tui::shortcut_label("Choose keyboard (Ctrl+O)")).build(window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.configuration.is_none() {
                             this.choose_keyboard(window, cx);
@@ -87,7 +87,7 @@ impl Studio {
                         tui::text_action("history", "History", theme::TEXT_SOFT)
                             .disabled(self.configuration.is_some())
                             .when(self.history_open, |b| b.selected(true))
-                            .tooltip("History (Ctrl+H)")
+                            .tooltip(tui::shortcut_label("History (Ctrl+H)"))
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_history(window, cx))),
                     )
                     .child(
@@ -96,7 +96,7 @@ impl Studio {
                             if self.git_operation.is_some() { theme::TEXT_DIM } else { theme::TEXT_SOFT },
                         )
                             .disabled(self.git_operation.is_some() || self.configuration.is_some())
-                            .tooltip("Save (Ctrl+S, or :w)")
+                            .tooltip(tui::shortcut_label("Save (Ctrl+S, or :w)"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save(cx);
                                 this.focus_editor(window, cx);
@@ -108,7 +108,7 @@ impl Studio {
                             if self.git_operation.is_some() { theme::TEXT_DIM } else { theme::GREEN },
                         )
                             .disabled(self.git_operation.is_some() || self.configuration.is_some())
-                            .tooltip("Put this keymap on the keyboard, saving it first (Ctrl+U, or :flash)")
+                            .tooltip(tui::shortcut_label("Put this keymap on the keyboard, saving it first (Ctrl+U, or :flash)"))
                             .on_click(cx.listener(|this, _, window, cx| this.flash(window, cx))),
                     ),
             );
@@ -116,7 +116,7 @@ impl Studio {
         // decorations, and lets the bar drag and double-click-maximise the window.
         TitleBar::new()
             .h(tui::STATUS_HEIGHT)
-            .pl_0()
+            .when(!cfg!(target_os = "macos"), |bar| bar.pl_0())
             .on_close_window(move |_, window, cx| {
                 view.update(cx, |this, cx| this.request_close(window, cx)).ok();
             })
@@ -252,7 +252,7 @@ impl Studio {
                 .justify_center()
                 .pt(px(8.))
                 .gap(px(8.))
-                .child(div().text_sm().child(instruction))
+                .child(div().text_sm().child(tui::shortcut_label(instruction)))
                 .child(
                     tui::button("tour-end")
                         .small()
@@ -445,7 +445,7 @@ impl Studio {
                 })
                 .child(details).footer(
                 DialogFooter::new()
-                    .child(tui::button("capture").ghost().label("Press a key").tooltip("Press a key (Ctrl+K)")
+                    .child(tui::button("capture").ghost().label("Press a key").tooltip(tui::shortcut_label("Press a key (Ctrl+K)"))
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             capture.update(cx, |this, cx| {

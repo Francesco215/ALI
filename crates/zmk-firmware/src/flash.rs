@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
 use crate::Error;
@@ -20,6 +21,7 @@ pub struct Uf2Drive {
 
 /// Volume labels of common ZMK boards' UF2 bootloaders. Only drives with
 /// one of these labels are ever mounted by `mount_bootloaders`.
+#[cfg(target_os = "linux")]
 const BOOTLOADER_LABELS: &[&str] = &["NICENANO", "NRF52BOOT", "XIAO-SENSE", "RPI-RP2", "SUPERMINI"];
 
 /// Which bootloader Board-ID a ZMK board's drive reports. None = unknown board.
@@ -59,14 +61,57 @@ pub fn probe(mount: &Path) -> Option<Uf2Drive> {
 
 /// Every mounted UF2 bootloader drive.
 pub fn find_drives() -> Vec<Uf2Drive> {
-    mounts().into_iter().filter_map(|m| probe(&m.mount_point)).collect()
+    mounted_paths().into_iter().filter_map(|mount| probe(&mount)).collect()
 }
 
+#[cfg(target_os = "linux")]
+fn mounted_paths() -> Vec<PathBuf> {
+    mounts().into_iter().map(|mount| mount.mount_point).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn mounted_paths() -> Vec<PathBuf> {
+    use std::ffi::{CStr, OsStr};
+    use std::os::unix::ffi::OsStrExt as _;
+
+    // macOS mounts external volumes automatically. Ask for the actual mount
+    // table so an ordinary folder or alias in /Volumes cannot become a drive.
+    // SAFETY: a null buffer asks getfsstat for the number of mounts.
+    let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+    if count <= 0 {
+        return Vec::new();
+    }
+    // SAFETY: statfs is a plain C struct. getfsstat fills this buffer.
+    let mut mounts: Vec<libc::statfs> = vec![unsafe { std::mem::zeroed() }; count as usize + 1];
+    let Ok(bytes) = i32::try_from(std::mem::size_of_val(mounts.as_slice())) else { return Vec::new() };
+    // SAFETY: the buffer is writable for exactly `bytes` bytes.
+    let filled = unsafe { libc::getfsstat(mounts.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
+    let Ok(filled) = usize::try_from(filled) else { return Vec::new() };
+    mounts.truncate(filled);
+    mounts
+        .iter()
+        .filter_map(|mount| {
+            // SAFETY: getfsstat supplies null-terminated names in these fields.
+            let filesystem = unsafe { CStr::from_ptr(mount.f_fstypename.as_ptr()) }.to_bytes();
+            let device = unsafe { CStr::from_ptr(mount.f_mntfromname.as_ptr()) }.to_bytes();
+            let name = unsafe { CStr::from_ptr(mount.f_mntonname.as_ptr()) }.to_bytes();
+            let path = Path::new(OsStr::from_bytes(name));
+            (matches!(filesystem, b"msdos" | b"exfat")
+                && device.starts_with(b"/dev/disk")
+                && mount.f_flags & libc::MNT_RDONLY as u32 == 0
+                && path.parent() == Some(Path::new("/Volumes")))
+                .then(|| path.to_path_buf())
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
 struct Mount {
     device: String,
     mount_point: PathBuf,
 }
 
+#[cfg(target_os = "linux")]
 fn mounts() -> Vec<Mount> {
     let text = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
     text.lines()
@@ -82,6 +127,7 @@ fn mounts() -> Vec<Mount> {
 }
 
 /// /proc/mounts writes spaces and the like as `\040`.
+#[cfg(target_os = "linux")]
 fn unescape(field: &str) -> String {
     let bytes = field.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -100,6 +146,7 @@ fn unescape(field: &str) -> String {
 }
 
 /// Whether a bootloader drive is plugged in (mounted or not yet).
+#[cfg(target_os = "linux")]
 pub fn bootloader_present() -> bool {
     std::fs::read_dir("/dev/disk/by-label").is_ok_and(|entries| {
         entries
@@ -108,9 +155,16 @@ pub fn bootloader_present() -> bool {
     })
 }
 
+/// Whether the bootloader drive has appeared in Finder.
+#[cfg(target_os = "macos")]
+pub fn bootloader_present() -> bool {
+    !find_drives().is_empty()
+}
+
 /// Mount bootloader drives that are plugged in but not mounted (no desktop
 /// automount, for instance), through udisks as the desktop would. Only
 /// drives labelled like a known bootloader are touched.
+#[cfg(target_os = "linux")]
 pub fn mount_bootloaders() {
     let Ok(entries) = std::fs::read_dir("/dev/disk/by-label") else { return };
     let mounted: Vec<PathBuf> = mounts()
@@ -134,6 +188,10 @@ pub fn mount_bootloaders() {
             .status();
     }
 }
+
+/// macOS mounts external drives automatically.
+#[cfg(target_os = "macos")]
+pub fn mount_bootloaders() {}
 
 /// Copy `uf2` onto `drive`. The bootloader reboots into the new firmware as
 /// soon as it has every block, often before the copy "finishes" from the
@@ -207,6 +265,7 @@ mod tests {
         std::fs::remove_dir_all(src).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn mount_escapes() {
         assert_eq!(unescape("/media/me/MY\\040DRIVE"), "/media/me/MY DRIVE");

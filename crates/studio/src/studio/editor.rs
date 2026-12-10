@@ -317,8 +317,9 @@ impl Studio {
             BuildState::Done { uf2, .. } => uf2.parent().map(|p| (p.to_path_buf(), uf2.clone())),
             _ => None,
         };
+        let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
         let status = match folder {
-            Some((folder, uf2)) => match std::process::Command::new("xdg-open").arg(&folder).spawn() {
+            Some((folder, uf2)) => match std::process::Command::new(opener).arg(&folder).spawn() {
                 Ok(_) => format!(
                     "Opened {}. Press reset twice and drag zmk.uf2 onto the drive that appears.",
                     crate::welcome::tilde(&folder)
@@ -435,7 +436,7 @@ impl Studio {
                             .items_start()
                             .when(!columns, |lists| lists.flex_col())
                             .gap_4()
-                            .child(section("Shortcuts").children(KEYS.iter().map(|(k, about)| line(k.to_string(), about))))
+                            .child(section("Shortcuts").children(KEYS.iter().map(|(k, about)| line(tui::shortcut_label(k), about))))
                             .child(section("Commands").children(commands::COMMANDS.iter().map(|c| {
                                 let args = if c.args.is_empty() { String::new() } else { format!(" {}", c.args) };
                                 line(format!(":{}{args}", c.name), c.about)
@@ -576,7 +577,7 @@ impl Studio {
             return self.render_key_editor_hints(bar);
         }
         if self.configuration.is_some() {
-            return bar.child(tui::hint("ctrl-enter", "apply")).child(tui::hint("esc", "cancel")).into_any_element();
+            return bar.child(tui::hint(tui::shortcut_label("ctrl-enter"), "apply")).child(tui::hint("esc", "cancel")).into_any_element();
         }
         let hint = |id, key, label| tui::hint_button(id, key, label).px_0();
         bar.px_3()

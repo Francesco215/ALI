@@ -107,6 +107,8 @@ impl Toolchain {
         let mut cmd = Command::new("bash");
         cmd.arg("-c").arg(SETUP_SCRIPT).arg("zmk-setup.sh").arg(&repo.root);
         cmd.env("ZMK_STUDIO_HOME", &self.home);
+        #[cfg(target_os = "macos")]
+        cmd.env("PATH", path_for_west(None)?);
         run(cmd, on_event).map_err(|tail| Error::new(format!("setup failed:\n{tail}")))
     }
 
@@ -142,10 +144,7 @@ impl Toolchain {
         let sdk = self.sdk_dir().ok_or_else(|| Error::new("the ZMK workspace is not set up"))?;
         let mut cmd = Command::new(self.venv_bin().join("west"));
         cmd.current_dir(self.workspace());
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut paths = vec![self.venv_bin()];
-        paths.extend(std::env::split_paths(&path));
-        cmd.env("PATH", std::env::join_paths(paths).map_err(|e| Error::new(e.to_string()))?);
+        cmd.env("PATH", path_for_west(Some(self.venv_bin()))?);
         cmd.env("ZEPHYR_SDK_INSTALL_DIR", sdk);
         cmd.env("ZEPHYR_TOOLCHAIN_VARIANT", "zephyr");
         cmd.env("ZEPHYR_BASE", self.workspace().join("zephyr"));
@@ -208,6 +207,19 @@ impl Toolchain {
         }
         Ok(BuildOutput { uf2, duration: start.elapsed() })
     }
+}
+
+fn path_for_west(venv: Option<PathBuf>) -> Result<std::ffi::OsString, Error> {
+    let mut paths: Vec<_> = venv.into_iter().collect();
+    #[cfg(target_os = "macos")]
+    if let Some(dir) = Path::new(crate::git::command().get_program()).parent().filter(|dir| dir.is_absolute()) {
+        paths.push(dir.to_path_buf());
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    paths.extend(std::env::split_paths(&path));
+    #[cfg(target_os = "macos")]
+    paths.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
+    std::env::join_paths(paths).map_err(|e| Error::new(e.to_string()))
 }
 
 /// Run `cmd` with stdout and stderr merged, reporting each line. On failure,

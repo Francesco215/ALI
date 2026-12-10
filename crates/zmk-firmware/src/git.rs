@@ -47,8 +47,33 @@ impl InterruptedOperation {
     }
 }
 
+/// Finder's PATH may only contain Apple's Git launcher. Prefer an installed
+/// Git on macOS so the app can work with an unconfigured full Xcode.
+pub fn command() -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let installed = std::env::split_paths(&path).filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join("git"))
+            .chain([
+                "/opt/homebrew/bin/git".into(),
+                "/usr/local/bin/git".into(),
+                "/Library/Developer/CommandLineTools/usr/bin/git".into(),
+            ])
+            .find(|git| git != Path::new("/usr/bin/git") && git.metadata().is_ok_and(|info| {
+                info.is_file() && info.permissions().mode() & 0o111 != 0
+            }));
+        if let Some(git) = installed {
+            return Command::new(git);
+        }
+    }
+    Command::new("git")
+}
+
 fn git(repo: &Path) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = command();
     cmd.arg("-C").arg(repo);
     // Never stop to ask for anything (an editor, a passphrase).
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
