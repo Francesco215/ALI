@@ -329,6 +329,10 @@ screen. The text sizes stay steady.
   legends scale with the drawing.
   Right-click a key to see what it does, review its binding and parameters,
   **Edit**, or **Press a key**.
+- **Test**: A small text area below the keymap shows what the connected keyboard
+  types. Click it or focus it with Tab to type and edit practice text. The field
+  takes the keystrokes while focused, and Esc returns to the editor. Practice
+  text lives in the current editor session.
 - **Footer**: Normal mode shows clickable Find, Command, Undo and Help
   shortcuts, action feedback and firmware status, and **Activity** for
   past messages and the startup summary. **Keyboard** opens config details
@@ -528,8 +532,8 @@ changed:
   "window": {"x": 0, "y": 0, "width": 1400, "height": 900},
   "layer": 0,
   "selected": 13,
-  "focus": "search",            // "search" (key editor) | "command" | "capture" | "keyboard" | null
-  "mode": "edit",               // "normal" | "edit" | "command" | "find" | "press a key" | "flash"
+  "focus": "search",            // "search" (key editor) | "command" | "capture" | "keyboard" | "test" | null
+  "mode": "edit",               // "normal" | "edit" | "command" | "find" | "press a key" | "flash" | "test"
   "capturing": false,
   "query": "ent",               // typed in the key editor or the command line
   "results": ["ENTER", "KP_ENTER", "..."], // first 10 choices (editor) or completions (command)

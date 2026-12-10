@@ -12,7 +12,7 @@ use crate::commands::{self, Command, Completion};
 use crate::firmware::BuildState;
 use crate::keyboard::KeyLabel;
 use crate::theme::{self, color};
-use crate::tui;
+use crate::tui::{self, Mode};
 
 /// The line at the bottom, when open.
 pub(super) enum Line {
@@ -528,8 +528,11 @@ impl Studio {
         )
     }
 
-    pub(super) fn render_hint_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_hint_bar(&self, mode: Mode, cx: &mut Context<Self>) -> AnyElement {
         let bar = tui::hint_bar();
+        if mode == Mode::Test {
+            return bar.child(tui::hint("esc", "back to editor")).into_any_element();
+        }
         if let Some(line) = &self.line {
             let (prefix, accent) = match line {
                 Line::Command { .. } => (":", theme::AMBER),

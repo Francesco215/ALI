@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -144,6 +144,7 @@ pub struct Studio {
     /// The `:` or `/` line, when open.
     line: Option<Line>,
     command: Entity<InputState>,
+    typing_test: Entity<TextareaState>,
     status: String,
     /// Past status lines, with the time of each.
     log: Vec<(String, String)>,
@@ -178,6 +179,9 @@ impl Studio {
     pub fn new(options: StudioOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx));
         let command = cx.new(|cx| InputState::new(window, cx));
+        let typing_test = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder("here you can try typing :3")
+        });
         let focus = cx.focus_handle();
         let history_focus = cx.focus_handle();
 
@@ -192,6 +196,11 @@ impl Studio {
             if let InputEvent::Change = event {
                 let text = state.read(cx).value().to_string();
                 this.line_changed(&text, cx);
+            }
+        }));
+        subscriptions.push(cx.subscribe(&typing_test, |_, _, event, cx| {
+            if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+                cx.notify();
             }
         }));
         // Global shortcuts, the vim keys and press-to-assign. Interceptors run
@@ -289,6 +298,7 @@ impl Studio {
             search,
             line: None,
             command,
+            typing_test,
             status: if options.show_initial_status { options.initial_status.clone() } else { String::new() },
             log: vec![(activity_time(), options.initial_status)],
             tour: options.tour.then(Tour::default),
@@ -367,8 +377,8 @@ impl Studio {
         }
     }
 
-    pub fn capturing(&self) -> bool {
-        self.capturing
+    pub fn reserves_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.capturing || self.typing_test_focused(window, cx)
     }
 
     pub fn say(&mut self, status: String, cx: &mut Context<Self>) {
@@ -392,11 +402,17 @@ impl Studio {
         }
     }
 
-    fn mode(&self) -> Mode {
+    fn typing_test_focused(&self, window: &Window, cx: &App) -> bool {
+        self.typing_test.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    fn mode(&self, window: &Window, cx: &App) -> Mode {
         if self.fw.flow {
             Mode::Flash
         } else if self.capturing {
             Mode::Capture
+        } else if self.typing_test_focused(window, cx) {
+            Mode::Test
         } else if self.editor.is_some() || self.configuration.is_some() {
             Mode::Edit
         } else {
@@ -848,6 +864,14 @@ impl Studio {
             return true;
         }
 
+        if self.typing_test_focused(window, cx) {
+            if key == "escape" && !m.modified() {
+                self.focus_editor(window, cx);
+                return true;
+            }
+            return false;
+        }
+
         if ctrl_only {
             match key {
                 "s" => {
@@ -935,6 +959,8 @@ impl Studio {
     fn focus_name(&self, window: &Window, cx: &App) -> Option<&'static str> {
         if self.capturing {
             Some("capture")
+        } else if self.typing_test_focused(window, cx) {
+            Some("test")
         } else if self.search.read(cx).focus_handle(cx).contains_focused(window, cx) {
             Some("search")
         } else if self.command.read(cx).focus_handle(cx).contains_focused(window, cx) {
@@ -1020,14 +1046,15 @@ fn activity_time() -> String {
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.record_status();
-        let status_line = self.render_status_line(cx);
+        let mode = self.mode(window, cx);
+        let status_line = self.render_status_line(mode, cx);
         let conflict = if self.git_operation.is_none() { self.render_conflict(cx) } else { None };
         let left = self.render_left(cx);
         let keymap = self.render_keymap_pane(window, cx);
         let history = self.history_open.then(|| self.render_history(cx));
         let configuration = self.render_configuration(window, cx);
-        let completions = self.render_completions(cx);
-        let hints = self.render_hint_bar(cx);
+        let completions = if mode == Mode::Test { None } else { self.render_completions(cx) };
+        let hints = self.render_hint_bar(mode, cx);
         let update = self.render_update_screen(cx);
         v_flex()
             .size_full()
@@ -1050,7 +1077,15 @@ impl Render for Studio {
                     .pb_2()
                     .pt_4()
                     .child(left)
-                    .child(v_flex().flex_1().min_w_0().h_full().child(keymap))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .gap_3()
+                            .child(keymap)
+                            .child(self.render_test_pane(mode)),
+                    )
                     .children(history)
                     .children(completions)
                     .children(configuration)
