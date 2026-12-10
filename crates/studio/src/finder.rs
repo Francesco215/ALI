@@ -2,7 +2,7 @@
 
 use zmk_core::behaviors::{self, Behavior};
 use zmk_core::keycodes::KeycodeCatalog;
-use zmk_core::keymap::{Binding, Keymap};
+use zmk_core::keymap::{Binding, DefinitionKind, Keymap, macro_forwarding};
 
 /// How many keycodes a search lists.
 pub const LIMIT: usize = 50;
@@ -53,6 +53,7 @@ pub enum ParamKind {
     Layer,
     Command,
     Number(&'static [i64]),
+    Raw,
 }
 
 #[derive(Clone)]
@@ -207,7 +208,7 @@ pub fn action_choices(query: &str, keymap: &Keymap, current: &Binding) -> Vec<Ch
     }
 
     let mut named: Vec<_> = keymap.local_behaviors().iter().map(|(label, _)| format!("&{label}")).collect();
-    if behaviors::behavior(&current.behavior).is_none() {
+    if !current.behavior.is_empty() && behaviors::behavior(&current.behavior).is_none() {
         named.push(current.behavior.clone());
     }
     named.sort_unstable();
@@ -260,6 +261,117 @@ pub fn key_choices(query: &str, catalog: &KeycodeCatalog) -> Vec<Choice> {
     choices
 }
 
+const MACRO_CONTROLS: &[(&str, &str, bool)] = &[
+    ("&macro_tap", "Tap the following actions", false),
+    ("&macro_press", "Press and hold the following actions", false),
+    ("&macro_release", "Release the following actions", false),
+    ("&macro_pause_for_release", "Wait until the macro key is released", false),
+    ("&macro_wait_time", "Set the delay between later actions (ms)", true),
+    ("&macro_tap_time", "Set how long later taps are held (ms)", true),
+    ("&macro_param_1to1", "Forward argument 1 to the next action's first value", false),
+    ("&macro_param_1to2", "Forward argument 1 to the next action's second value", false),
+    ("&macro_param_2to1", "Forward argument 2 to the next action's first value", false),
+    ("&macro_param_2to2", "Forward argument 2 to the next action's second value", false),
+];
+
+pub fn macro_control_label(code: &str) -> Option<&'static str> {
+    MACRO_CONTROLS.iter().find(|(control, _, _)| *control == code).map(|(_, label, _)| *label)
+}
+
+pub fn definition_choices(
+    query: &str,
+    keymap: &Keymap,
+    catalog: &KeycodeCatalog,
+    current: &Binding,
+    reference_only: bool,
+    macro_step: bool,
+) -> Vec<Choice> {
+    let query = query.trim();
+    let mut choices = action_choices(query, keymap, current);
+    if reference_only {
+        choices.retain_mut(|choice| {
+            let code = match &choice.pick {
+                Pick::Behavior(spec) if spec.params.len() <= 1 && spec.commands.is_empty() => &spec.code,
+                Pick::Named(code) if !keymap.local_behaviors().iter().any(|(label, count)| {
+                    *count > 1 && code.strip_prefix('&') == Some(label)
+                }) => code,
+                Pick::Bind(binding) if binding.params.is_empty() => &binding.behavior,
+                _ => return false,
+            };
+            choice.pick = Pick::Bind(Binding { behavior: code.clone(), params: Vec::new(), span: 0..0 });
+            true
+        });
+        return choices;
+    }
+
+    if macro_step {
+        let word = query.trim_start_matches('&').replace('_', " ").to_ascii_lowercase();
+        let controls = MACRO_CONTROLS.iter().filter(|(code, title, _)| {
+            contains(&code.replace('_', " "), &word) || contains(title, &word)
+        }).map(|&(code, title, _)| Choice { name: title.into(), about: code.into(), pick: Pick::Named(code.into()) });
+        choices.extend(controls);
+        choices.sort_by_key(|choice| match &choice.pick {
+            Pick::Named(code) if macro_control_label(code).is_some() && code.trim_start_matches('&') == query.trim_start_matches('&') => 0,
+            _ => 1,
+        });
+    }
+    if !query.is_empty() && !query.starts_with('&') {
+        let keys = key_choices(query, catalog).into_iter().filter_map(|mut choice| {
+            let Pick::Value(value) = choice.pick else { return None };
+            choice.pick = Pick::Bind(Binding { behavior: "&kp".into(), params: vec![value], span: 0..0 });
+            Some(choice)
+        });
+        choices.extend(keys);
+        choices.sort_by_key(|choice| !choice.name.eq_ignore_ascii_case(query));
+    }
+    choices
+}
+
+pub struct NamedFields {
+    pub kinds: Vec<ParamKind>,
+    pub hold_tap: bool,
+}
+
+pub fn named_fields(keymap: &Keymap, code: &str) -> Option<NamedFields> {
+    if let Some((_, _, timed)) = MACRO_CONTROLS.iter().find(|(control, _, _)| *control == code) {
+        let kinds = if *timed { vec![ParamKind::Raw] } else { Vec::new() };
+        return Some(NamedFields { kinds, hold_tap: false });
+    }
+    let definition = keymap.definitions().iter().find(|d| d.label().is_some_and(|label| code.strip_prefix('&') == Some(label)))?;
+    let count = definition.parameters();
+    let type_at = |binding: &Binding, index| {
+        behaviors::behavior(&binding.behavior).and_then(|b| params(b, &binding.params).get(index).copied())
+            .filter(|kind| *kind != ParamKind::Command).unwrap_or(ParamKind::Raw)
+    };
+    match definition.kind() {
+        DefinitionKind::HoldTap if count <= 2 => {
+            let kinds = (0..count).map(|i| definition.bindings().get(i).map_or(ParamKind::Raw, |b| type_at(b, 0))).collect();
+            Some(NamedFields { kinds, hold_tap: true })
+        }
+        DefinitionKind::Macro if count <= 2 => {
+            let mut kinds = vec![None; count];
+            let mut pending = Vec::new();
+            for binding in definition.bindings() {
+                if let Some(route) = macro_forwarding(&binding.behavior) {
+                    pending.push(route);
+                } else if macro_control_label(&binding.behavior).is_none() {
+                    for (from, to) in pending.drain(..) {
+                        if let Some(kind) = kinds.get_mut(from) {
+                            let observed = type_at(binding, to);
+                            *kind = Some(match *kind {
+                                Some(previous) if previous != observed => ParamKind::Raw,
+                                _ => observed,
+                            });
+                        }
+                    }
+                }
+            }
+            Some(NamedFields { kinds: kinds.into_iter().map(|k| k.unwrap_or(ParamKind::Raw)).collect(), hold_tap: false })
+        }
+        _ => None,
+    }
+}
+
 fn command_name<'a>(behavior: &'a Behavior, code: &'a str) -> &'a str {
     match (behavior.code.as_str(), code) {
         ("&bt", "BT_SEL") => "Switch device",
@@ -296,7 +408,19 @@ pub fn parameter_choices(
     query: &str,
 ) -> Vec<Choice> {
     let Some(kind) = params(behavior, values).get(index).copied() else { return Vec::new() };
-    let query = query.trim().to_ascii_lowercase();
+    let current = values.get(index).map(|value| (value.as_str(), display_value(behavior, values, index, layers)));
+    choices_for_kind(kind, Some(behavior), current, layers, query)
+}
+
+pub fn choices_for_kind(
+    kind: ParamKind,
+    behavior: Option<&'static Behavior>,
+    current: Option<(&str, String)>,
+    layers: &[String],
+    query: &str,
+) -> Vec<Choice> {
+    let raw = query.trim();
+    let query = raw.to_ascii_lowercase();
     let choice = |code: &str, label: &str| Choice {
         pick: Pick::Value(code.into()),
         name: label.into(),
@@ -308,17 +432,21 @@ pub fn parameter_choices(
         ParamKind::Modifier => MODIFIERS.iter().map(|(code, name)| choice(code, name)).collect(),
         ParamKind::Layer => layers.iter().enumerate().map(|(i, name)| choice(&i.to_string(), name)).collect(),
         ParamKind::Command => {
-            behavior.commands.iter().map(|c| choice(&c.code, command_name(behavior, &c.code))).collect()
+            behavior.into_iter().flat_map(|spec| spec.commands.iter().map(|c| choice(&c.code, command_name(spec, &c.code)))).collect()
         }
         ParamKind::Number(allowed) => allowed.iter().map(|n| choice(&n.to_string(), &n.to_string())).collect(),
+        ParamKind::Raw => {
+            Binding::parse(&format!("&kp {raw}")).ok().filter(|b| b.params.len() == 1)
+                .map(|_| choice(raw, raw)).into_iter().collect()
+        }
     };
     out.retain(|c| contains(&c.name, &query) || contains(&c.about, &query));
-    if let Some(current) = values.get(index).filter(|v| !v.is_empty() && query.is_empty()) {
+    if let Some((current, shown)) = current.filter(|(v, _)| !v.is_empty() && query.is_empty()) {
         if let Some(i) = out.iter().position(|c| matches!(&c.pick, Pick::Value(value) if value == current)) {
             let selected = out.remove(i);
             out.insert(0, selected);
         } else {
-            out.insert(0, choice(current, &display_value(behavior, values, index, layers)));
+            out.insert(0, choice(current, &shown));
         }
     }
     out

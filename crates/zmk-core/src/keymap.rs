@@ -10,6 +10,9 @@ use std::ops::Range;
 
 use tree_sitter::{Node, Parser, Tree};
 
+mod configuration;
+pub use configuration::{Definition, DefinitionKind, Field, Value, macro_forwarding};
+
 /// A parsed keymap: the original source plus the layers found in it.
 #[derive(Clone, Debug)]
 pub struct Keymap {
@@ -18,10 +21,11 @@ pub struct Keymap {
     combos: Vec<Combo>,
     macros: Vec<String>,
     local_behaviors: Vec<(String, usize)>,
+    configuration: configuration::Configuration,
 }
 
 /// Keys pressed together to do something else (`compatible = "zmk,combos"`).
-/// Read-only: shown, not edited.
+/// A compact summary. Editable properties are available through `Definition`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Combo {
     pub name: String,
@@ -218,6 +222,7 @@ impl Keymap {
 
         let defs = SourceDefs::collect(root, source);
         let mut layers = Vec::new();
+        let mut layer_nodes = Vec::new();
         check_body(keymap, source, "the keymap node")?;
         let mut cursor = keymap.walk();
         for child in keymap.named_children(&mut cursor) {
@@ -241,10 +246,12 @@ impl Keymap {
                 check_arity(binding, source, origin, &defs)?;
             }
             layers.push(Layer { node_name, display_name, bindings });
+            layer_nodes.push(child);
         }
 
         let (combos, macros) = collect_extras(root, source);
-        Ok(Keymap { source: source.to_string(), layers, combos, macros, local_behaviors: defs.cells })
+        let configuration = configuration::Configuration::read(root, keymap, &layer_nodes, source, &defs);
+        Ok(Keymap { source: source.to_string(), layers, combos, macros, local_behaviors: defs.cells, configuration })
     }
 
     /// The combos, in source order.
@@ -432,6 +439,7 @@ impl Keymap {
         if old.same_value(binding) {
             return Ok(());
         }
+        self.validate_local_arity(binding)?;
 
         let span = old.span.clone();
         let old_text = &self.source[span.clone()];
@@ -970,6 +978,7 @@ impl SourceDefs {
 fn parse_int(s: &str) -> Option<usize> {
     match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         Some(hex) => usize::from_str_radix(hex, 16).ok(),
+        None if s.starts_with('0') => usize::from_str_radix(s, 8).ok(),
         None => s.parse().ok(),
     }
 }
@@ -1896,3 +1905,6 @@ mod tests {
         assert!(err.message.contains("preprocessor macro"), "{err}");
     }
 }
+
+#[cfg(test)]
+mod configuration_tests;

@@ -4,10 +4,10 @@
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use zmk_core::keymap::Binding;
+use zmk_core::keymap::{Binding, Definition, DefinitionKind, Field};
 
 use super::Studio;
 use crate::debug_state::UiSnapshot;
@@ -38,6 +38,9 @@ impl Studio {
             .child(
                 h_flex()
                     .id("keyboard-name")
+                    .role(Role::Button)
+                    .aria_label("Choose keyboard")
+                    .test_support()
                     .h_full()
                     .min_w_0()
                     .gap_2()
@@ -48,17 +51,26 @@ impl Studio {
                     .child(div().min_w_0().truncate().child(file))
                     .child(div().flex_none().text_color(color(theme::TEXT_SOFT)).child("▾"))
                     .tooltip(|window, cx| Tooltip::new("Choose keyboard (Ctrl+O)").build(window, cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_keyboard(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.configuration.is_none() {
+                            this.choose_keyboard(window, cx);
+                        }
+                    })),
             )
             .when(self.dirty(), |d| {
                 d.child(
                     tui::segment("● unsaved", theme::AMBER)
                         .id("unsaved")
+                        .role(Role::Button)
+                        .aria_label("Save unsaved changes")
+                        .test_support()
                         .cursor_pointer()
                         .hover(|s| s.bg(color(theme::BG_HIGHLIGHT)))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.save(cx);
-                            this.focus_editor(window, cx);
+                            if this.configuration.is_none() {
+                                this.save(cx);
+                                this.focus_editor(window, cx);
+                            }
                         })),
                 )
             })
@@ -72,12 +84,14 @@ impl Studio {
                     .border_color(color(theme::BORDER))
                     .child(
                         tui::text_action("history", "History", text * 0.91, theme::TEXT_SOFT)
+                            .disabled(self.configuration.is_some())
                             .when(self.history_open, |b| b.selected(true))
                             .tooltip("History (Ctrl+H)")
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_history(window, cx))),
                     )
                     .child(
                         tui::text_action("save", "Save", text * 0.91, theme::TEXT_SOFT)
+                            .disabled(self.configuration.is_some())
                             .tooltip("Save (Ctrl+S, or :w)")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save(cx);
@@ -86,6 +100,7 @@ impl Studio {
                     )
                     .child(
                         tui::text_action("flash", "Update Keyboard", text * 0.91, theme::GREEN)
+                            .disabled(self.configuration.is_some())
                             .tooltip("Put this keymap on the keyboard, saving it first (Ctrl+U, or :flash)")
                             .on_click(cx.listener(|this, _, window, cx| this.flash(window, cx))),
                     ),
@@ -107,6 +122,10 @@ impl Studio {
             let current = i == self.layer;
             h_flex()
                 .id(("layer", i))
+                .role(Role::Button)
+                .aria_label(layer.title().to_string())
+                .aria_selected(current)
+                .test_support()
                 .w_full()
                 .gap(text * 0.56)
                 .px(text * 0.34)
@@ -125,6 +144,9 @@ impl Studio {
         let layers_body = body().children(layers).child(
             div()
                 .id("new-layer")
+                .role(Role::Button)
+                .aria_label("Add a layer")
+                .test_support()
                 .px(text * 0.34)
                 .pt(text * 0.69)
                 .pb(text * 0.18)
@@ -136,6 +158,9 @@ impl Studio {
         );
         v_flex()
             .id("left")
+            .role(Role::Region)
+            .aria_label("Layers and settings")
+            .test_support()
             .w(relative(0.18))
             .min_w(px(148.))
             .max_w(px(250.))
@@ -148,56 +173,54 @@ impl Studio {
             .pt(text)
             .mt(-text)
             .child(editor_pane("Layers", theme::GREEN, text, layers_body).flex_none())
-            .when(!self.keymap.combos().is_empty(), |d| {
-                let rows = self.keymap.combos().iter().map(|combo| {
-                    // Name the positions using the keys as labelled on the base layer.
-                    let keys: Vec<_> = combo.positions.iter()
-                        .map(|&i| KeyLabel::for_binding(self.keymap.binding(0, i), &self.catalog).main)
-                        .filter(|key| !key.is_empty())
-                        .collect();
-                    let keys = if keys.len() == combo.positions.len() && !keys.is_empty() {
-                        keys.join(" + ")
-                    } else {
-                        combo.name.clone()
-                    };
-                    let binding = Binding::parse(&combo.binding).ok();
-                    let result = binding.as_ref()
-                        .filter(|b| b.behavior == "&kp")
-                        .map(|b| KeyLabel::for_binding(Some(b), &self.catalog).text())
-                        .map(|label| match label.as_str() {
-                            "ESC" => "Esc".into(),
-                            "TAB" => "Tab".into(),
-                            _ => label,
-                        })
-                        .unwrap_or_else(|| combo.binding.clone());
-                    let tooltip = format!("{keys} → {}", combo.binding);
-                    h_flex()
-                        .id(SharedString::from(combo.name.clone()))
-                        .w_full()
-                        .gap(text * 0.56)
-                        .px(text * 0.34)
-                        .h(text * 1.72)
-                        .child(div().max_w(relative(0.52)).min_w_0().truncate().child(keys))
-                        .child(div().flex_none().text_color(color(theme::AMBER)).child("→"))
-                        .child(div().flex_1().min_w_0().truncate().text_color(color(theme::AMBER)).child(result))
-                        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                });
-                d.child(editor_pane("Combos", theme::AMBER, text, body().children(rows)).flex_none())
-            })
-            .when(!self.keymap.macros().is_empty(), |d| {
-                let rows = self.keymap.macros().iter().map(|name| {
-                    let pretty = name.replace('_', " ");
-                    let mut chars = pretty.chars();
-                    let pretty: String = chars.next().into_iter().flat_map(char::to_uppercase).chain(chars).collect();
-                    let raw = name.clone();
-                    h_flex().id(SharedString::from(format!("macro-{name}")))
-                        .w_full().px(text * 0.34).h(text * 1.72)
-                        .child(div().min_w_0().truncate().child(pretty))
-                        .tooltip(move |window, cx| Tooltip::new(raw.clone()).build(window, cx))
-                });
-                d.child(editor_pane("Macros", theme::PURPLE, text, body().children(rows)).flex_none())
-            })
+            .children([
+                (DefinitionKind::Combo, "Combos", "Add combo", theme::AMBER),
+                (DefinitionKind::Macro, "Macros", "Add macro", theme::PURPLE),
+                (DefinitionKind::ConditionalLayer, "Layer rules", "Add layer rule", theme::GREEN),
+                (DefinitionKind::HoldTap, "Hold-taps", "Add hold-tap", theme::CYAN),
+            ].into_iter().map(|(kind, title, add, accent)| {
+                let rows = self.keymap.definitions().iter().filter(|definition| definition.kind() == kind)
+                    .filter_map(|definition| {
+                        let id = definition.id()?;
+                        let label = self.definition_summary(definition);
+                        let tooltip = if label == definition.name() {
+                            label.clone()
+                        } else {
+                            format!("{} · {label}", definition.name())
+                        };
+                        Some(tui::button((title, id)).ghost().w_full().justify_start()
+                            .accessibility_label(tooltip.clone())
+                            .child(div().text_size(text * 0.79).min_w_0().truncate().child(label))
+                            .tooltip(tooltip)
+                            .on_click(cx.listener(move |this, _, window, cx| this.edit_definition(kind, Some(id), window, cx))))
+                    });
+                let section = body().children(rows).child(
+                    tui::button(add).ghost().justify_start().accessibility_label(add)
+                        .child(div().text_size(text * 0.79).text_color(color(theme::TEXT_SOFT)).child(add))
+                        .on_click(cx.listener(move |this, _, window, cx| this.edit_definition(kind, None, window, cx))),
+                );
+                editor_pane(title, accent, text, section).flex_none()
+            }))
             .into_any_element()
+    }
+
+    fn definition_summary(&self, definition: &Definition) -> String {
+        if definition.kind() == DefinitionKind::Combo {
+            let keys: Option<Vec<_>> = definition.cells(Field::Keys).iter().map(|position| {
+                let index = self.keymap.cell_number(position)?;
+                let key = self.keymap.binding(0, index)?;
+                Some(KeyLabel::for_binding(Some(key), &self.catalog).main)
+            }).collect();
+            if let (Some(keys), [action]) = (keys, definition.bindings()) && !keys.is_empty() {
+                let result = if action.behavior == "&kp" {
+                    KeyLabel::for_binding(Some(action), &self.catalog).text()
+                } else {
+                    action.to_source()
+                };
+                return format!("{} → {result}", keys.join(" + "));
+            }
+        }
+        definition.name().replace('_', " ")
     }
 
     /// The first steps, while they are being tried.
@@ -240,6 +263,25 @@ impl Studio {
         )
     }
 
+    pub(super) fn ui_snapshot(&self, window: &Window, cx: &App) -> UiSnapshot {
+        let (query, results, highlighted) = self.search_state(cx);
+        UiSnapshot {
+            layer: self.layer,
+            selected: self.selected,
+            focus: self.focus_name(window, cx),
+            mode: self.mode().label().to_lowercase(),
+            capturing: self.capturing,
+            query,
+            results,
+            highlighted,
+            dirty: self.dirty(),
+            status: self.log.last().map(|(_, message)| message.clone()).unwrap_or_default(),
+            history_open: self.history_open,
+            firmware: self.fw.debug(),
+            assistant: crate::agent::snapshot(cx),
+        }
+    }
+
     fn render_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // While waiting for the bootloader, fade the half that is not flashed.
         let dimmed = match self.fw.other_half() {
@@ -262,22 +304,7 @@ impl Studio {
         };
         let bounds_cell = self.canvas_bounds.clone();
         let debug = self.debug_state.clone().map(|writer| {
-            let (query, results, highlighted) = self.search_state(cx);
-            let snapshot = UiSnapshot {
-                layer: self.layer,
-                selected: self.selected,
-                focus: self.focus_name(window, cx),
-                mode: self.mode().label().to_lowercase(),
-                capturing: self.capturing,
-                query,
-                results,
-                highlighted,
-                dirty: self.dirty(),
-                status: self.log.last().map(|(_, message)| message.clone()).unwrap_or_default(),
-                history_open: self.history_open,
-                firmware: self.fw.debug(),
-                assistant: crate::agent::snapshot(cx),
-            };
+            let snapshot = self.ui_snapshot(window, cx);
             let bindings: Vec<String> = (0..self.key_count())
                 .map(|i| self.keymap.binding(self.layer, i).map(Binding::to_source).unwrap_or_default())
                 .collect();
@@ -294,8 +321,11 @@ impl Studio {
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     // Focus the edit field for this key, not the drawing.
                     window.prevent_default();
-                    if let Some(index) = this.key_at(event.position) {
-                        if event.click_count == 1 {
+                    if event.click_count == 1 {
+                        let encoder = this.layout_position(event.position).and_then(|xy| this.layout.hit_encoder(xy));
+                        if let Some(index) = encoder {
+                            this.edit_knob(index, window, cx);
+                        } else if let Some(index) = this.key_at(event.position) {
                             this.select_key(index, cx);
                             this.open_editor(window, cx);
                         }
@@ -347,14 +377,24 @@ impl Studio {
         let tour = self.render_tour(cx);
         let keyboard = self.render_keyboard(window, cx);
         let text = tui::editor_text(window);
-        let editor = self.render_key_editor(text, cx);
+        let editor = self.configuration.is_none().then(|| self.render_key_editor(text, cx)).flatten();
         let body = v_flex()
             .flex_1()
             .min_h_0()
             .w_full()
             .children(tour)
             .child(keyboard)
-            .children(editor);
+            .children(editor)
+            .when(self.knob_count() > 0, |d| {
+                d.child(h_flex().flex_none().flex_wrap().gap_1().px_2().pb_2().children((0..self.knob_count()).map(|index| {
+                    let name = self.knob_name(index);
+                    let description = self.keymap.encoder_actions(self.layer, index).map(|[cw, ccw]| {
+                        format!("Clockwise {} · Counterclockwise {}", cw.to_source(), ccw.to_source())
+                    }).unwrap_or_else(|| format!("Edit {name} on {}", self.layer_name()));
+                    tui::button(("knob", index)).small().outline().label(name).tooltip(description)
+                        .on_click(cx.listener(move |this, _, window, cx| this.edit_knob(index, window, cx)))
+                })))
+            });
         editor_pane("Keymap", theme::BLUE, text, body)
             .flex_1().min_h(px(120.)).w_full().into_any_element()
     }
@@ -380,7 +420,7 @@ impl Studio {
                         .child(tui::row("behavior", binding.behavior.clone(), theme::AMBER))
                         .children(parameters)
                 });
-            dialog.title(format!("Key {index} details"))
+            dialog.title(tui::screen_text(format!("Key {index} details")))
                 .on_close(move |_, window, cx| {
                     close.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
                 })
@@ -406,18 +446,19 @@ impl Studio {
     pub(super) fn open_activity(&self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, cx| {
-            let dialog = dialog.title("Activity").w(px(680.));
+            let dialog = dialog.title(tui::screen_text("Activity")).w(px(680.));
             let Some(view) = view.upgrade() else { return dialog };
             let entries = view.read(cx).log.iter().rev().map(|(time, text)| {
                 h_flex()
                     .flex_none()
                     .items_start()
                     .gap_3()
-                    .child(div().flex_none().text_color(color(theme::TEXT_DIM)).child(time.clone()))
-                    .child(div().flex_1().min_w_0().child(text.clone()))
+                    .child(div().flex_none().text_color(color(theme::TEXT_DIM)).child(tui::screen_text(time.clone())))
+                    .child(div().flex_1().min_w_0().child(tui::screen_text(text.clone())))
             });
             dialog.child(
-                v_flex().id("activity-log").max_h(px(320.)).overflow_y_scroll().gap_1().text_sm().children(entries),
+                v_flex().id("activity-log").role(Role::Region).aria_label("Activity log").test_support()
+                    .max_h(px(320.)).overflow_y_scroll().gap_1().text_sm().children(entries),
             )
         });
     }

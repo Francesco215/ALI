@@ -2,12 +2,14 @@
 
 mod bridge;
 mod protocol;
+mod surface;
 mod view;
 
 use std::path::Path;
 
 pub(crate) use bridge::Bridge;
-pub(crate) use protocol::{ToolCall, run};
+pub(crate) use protocol::{PathTarget, ToolCall, run};
+pub(crate) use surface::AppSurface;
 pub(crate) use view::{open_setup, snapshot};
 
 pub const SHORTCUT: &str = "Ctrl+Shift+A";

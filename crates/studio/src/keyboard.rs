@@ -8,7 +8,7 @@
 use gpui_kit::*;
 use zmk_core::keycodes::KeycodeCatalog;
 use zmk_core::keymap::Binding;
-use zmk_core::layout::{KeyGeometry, PhysicalLayout};
+use zmk_core::layout::{EncoderGeometry, KeyGeometry, PhysicalLayout};
 
 use crate::theme::{self, color};
 
@@ -384,7 +384,7 @@ pub fn paint_keyboard(
     window: &mut Window,
     cx: &mut App,
 ) -> KeyboardTransform {
-    let t = KeyboardTransform::fit(bounds, paint.layout.bounds());
+    let t = KeyboardTransform::fit(bounds, paint.layout.drawing_bounds());
     let scale = t.scale();
     // How much of a cap's side shows below its face.
     let side = (scale * 0.055).clamp(2.0, 5.0);
@@ -416,6 +416,16 @@ pub fn paint_keyboard(
             KEY_GAP + edge / scale
         };
         fill_polygon(&outline(face_inset, lift(i)), fade(face), window);
+    }
+
+    for (index, knob) in paint.layout.encoders.iter().enumerate() {
+        let center = t.to_px((knob.x, knob.y));
+        let radius = EncoderGeometry::RADIUS * scale;
+        let cap = Bounds::new(point(px(center.0 - radius), px(center.1 - radius)), size(px(2.0 * radius), px(2.0 * radius)));
+        window.paint_quad(quad(cap, px(radius), color(theme::SURFACE), px(1.), color(theme::BORDER_STRONG), BorderStyle::default()));
+        if scale >= 20. {
+            paint_centered_text(&(index + 1).to_string(), &paint.font, (scale * 0.23).min(16.), 6., radius * 2., color(theme::CYAN), center, window, cx);
+        }
     }
 
     // Below this size the legends run together, even at their smallest font.

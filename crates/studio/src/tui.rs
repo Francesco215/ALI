@@ -7,8 +7,15 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{FocusableExt as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_kit::base::TestTextExt as _;
 
 use crate::theme::{self, color};
+
+/// Text that appears in ALI's live screen description as well as the window.
+pub fn screen_text(text: impl Into<SharedString>) -> impl IntoElement {
+    let text = text.into();
+    text.clone().test_text(text)
+}
 
 /// Height of the status line (the window's title bar).
 pub const STATUS_HEIGHT: f32 = 34.0;
@@ -98,7 +105,7 @@ fn bordered(title: SharedString, accent: u32, text: Option<Pixels>, body: impl I
                 .font_weight(FontWeight::BOLD)
                 .max_w(relative(0.9))
                 .truncate()
-                .child(title),
+            .child(screen_text(title)),
         )
 }
 
@@ -163,13 +170,21 @@ pub fn hint(key: impl Into<SharedString>, label: impl Into<SharedString>) -> Div
         .text_xs()
         .whitespace_nowrap()
         .child(div().text_color(color(theme::BLUE)).child(key.into()))
-        .child(div().text_color(color(theme::TEXT_DIM)).child(label.into()))
+        .child(div().text_color(color(theme::TEXT_DIM)).child(screen_text(label)))
 }
 
 /// A hint that can also be clicked.
-pub fn hint_button(id: &'static str, key: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
-    hint(key, label)
+pub fn hint_button(
+    id: &'static str,
+    key: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    let label = label.into();
+    hint(key, label.clone())
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .test_support()
         .px(px(6.))
         .py(px(2.))
         .cursor_pointer()
@@ -195,8 +210,8 @@ pub fn row(label: impl Into<SharedString>, value: impl Into<SharedString>, value
         .w_full()
         .gap(px(10.))
         .text_sm()
-        .child(div().flex_none().w(px(92.)).text_color(color(theme::TEXT_DIM)).child(label.into()))
-        .child(div().flex_1().min_w_0().truncate().text_color(color(value_color)).child(value.into()))
+        .child(div().flex_none().w(px(92.)).text_color(color(theme::TEXT_DIM)).child(screen_text(label)))
+        .child(div().flex_1().min_w_0().truncate().text_color(color(value_color)).child(screen_text(value)))
 }
 
 /// A progress bar, `fraction` of it filled.

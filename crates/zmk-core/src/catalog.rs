@@ -124,6 +124,7 @@ impl Catalog {
                     .map(|l| PhysicalLayout {
                         name: l.name,
                         keys: l.keys.into_iter().map(RawKey::into_geometry).collect(),
+                        encoders: Vec::new(),
                     })
                     .collect();
                 (name, LayoutSet { layouts, aliases: set.aliases.into_iter().collect() })

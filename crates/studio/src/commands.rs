@@ -1,6 +1,8 @@
 //! The `:` command line: what was typed, and the completions listed above
 //! it. No UI here.
 
+use zmk_core::keymap::DefinitionKind;
+
 /// Something a command asks the editor to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -16,6 +18,8 @@ pub enum Command {
     Layer(usize),
     NewLayer(String),
     RenameLayer(String),
+    Configure(DefinitionKind, String),
+    Knob(usize),
     /// Set the selected key to a binding written out: `:bind &mo 2`.
     Bind(String),
     Setup,
@@ -47,6 +51,11 @@ pub const COMMANDS: &[Spec] = &[
     spec("layer new", "", "<name>", "add an empty layer"),
     spec("layer rename", "", "<name>", "rename this layer"),
     spec("bind", "", "<&behavior …>", "set the selected key"),
+    spec("combo", "", "", "add a combo, or type its name to edit"),
+    spec("macro", "", "", "add a macro, or type its name to edit"),
+    spec("layer-rule", "", "", "add a layer rule, or type its name to edit"),
+    spec("hold-tap", "", "", "add a hold-tap, or type its name to edit"),
+    spec("knob", "", "", "set a knob's actions, optionally by number"),
     spec("undo", "u", "", "undo the last change"),
     spec("history", "", "", "earlier versions"),
     spec("open", "o", "", "choose another keyboard"),
@@ -100,6 +109,13 @@ pub fn parse(line: &str, layers: &[String]) -> Result<Command, String> {
         "help" | "h" => none(Command::Help),
         "bind" if rest.is_empty() => Err("Type the binding after :bind, like :bind &mo 1".into()),
         "bind" => Ok(Command::Bind(rest.to_string())),
+        "combo" => Ok(Command::Configure(DefinitionKind::Combo, rest.to_string())),
+        "macro" => Ok(Command::Configure(DefinitionKind::Macro, rest.to_string())),
+        "layer-rule" => Ok(Command::Configure(DefinitionKind::ConditionalLayer, rest.to_string())),
+        "hold-tap" => Ok(Command::Configure(DefinitionKind::HoldTap, rest.to_string())),
+        "knob" if rest.is_empty() => Ok(Command::Knob(0)),
+        "knob" => rest.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).map(Command::Knob)
+            .ok_or_else(|| "Number the knobs from 1, for example :knob 2".into()),
         "layer" => {
             let (sub, name) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
             match sub {
@@ -219,7 +235,7 @@ mod tests {
         assert_eq!(c("w")[0], ":w");
         assert_eq!(
             c("layer"),
-            [":layer <name or number>", ":layer new <name>", ":layer rename <name>"]
+            [":layer <name or number>", ":layer new <name>", ":layer rename <name>", ":layer-rule"]
         );
         assert_eq!(c("layer r"), [":layer 2", ":layer rename <name>"]);
         assert_eq!(c("layer new Nav"), [":layer new <name>"]);

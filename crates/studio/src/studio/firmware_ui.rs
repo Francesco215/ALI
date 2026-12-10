@@ -156,17 +156,17 @@ impl Studio {
             let choose = view.clone();
             let cancel = view.clone();
             dialog
-                .title("This Keymap Isn't Part of a Keyboard Config")
+                .title(tui::screen_text("This Keymap Isn't Part of a Keyboard Config"))
                 .child(
                     v_flex()
                         .gap_2()
-                        .child(format!(
+                        .child(tui::screen_text(format!(
                             "To put a keymap on your keyboard, open the one in your keyboard's ZMK config: \
                              the folder with config/west.yml in it. {file} is not inside one."
-                        ))
-                        .child(div().text_sm().text_color(muted).child(
+                        )))
+                        .child(div().text_sm().text_color(muted).child(tui::screen_text(
                             "You can still edit and save this file.",
-                        )),
+                        ))),
                 )
                 .footer(
                     DialogFooter::new()
@@ -194,11 +194,11 @@ impl Studio {
             let go = view.clone();
             let cancel = view.clone();
             dialog
-                .title(if outdated { "Update the Build Tools" } else { "Get Ready to Update Your Keyboard" })
+                .title(tui::screen_text(if outdated { "Update the Build Tools" } else { "Get Ready to Update Your Keyboard" }))
                 .child(
                     v_flex()
                         .gap_2()
-                        .child(if outdated {
+                        .child(tui::screen_text(if outdated {
                             "Your config now asks for a different ZMK version. Keymap Studio downloads \
                              what changed."
                                 .to_string()
@@ -207,11 +207,11 @@ impl Studio {
                              takes seconds and nothing goes through GitHub. It first needs ZMK and its \
                              build tools: a one-time download."
                                 .to_string()
-                        })
-                        .child(div().text_sm().text_color(muted).child(format!(
+                        }))
+                        .child(div().text_sm().text_color(muted).child(tui::screen_text(format!(
                             "About 3 GB, a few minutes, into {home}. You can keep editing meanwhile. \
                              {repo} is not changed."
-                        ))),
+                        )))),
                 )
                 .footer(
                     DialogFooter::new()
@@ -249,7 +249,7 @@ impl Studio {
     fn open_error_dialog(&mut self, title: &'static str, details: String, window: &mut Window, cx: &mut Context<Self>) {
         window.open_dialog(cx, move |dialog, _, cx| {
             let mono = cx.theme().mono_font_family.clone();
-            dialog.title(title).w(px(760.)).child(
+            dialog.title(tui::screen_text(title)).w(px(760.)).child(
                 div()
                     .id("error-details")
                     .max_h(px(420.))
@@ -257,7 +257,7 @@ impl Studio {
                     .font_family(mono)
                     .text_xs()
                     .whitespace_normal()
-                    .child(details.clone()),
+                    .child(tui::screen_text(details.clone())),
             )
         });
     }
@@ -289,6 +289,8 @@ impl Studio {
         let clickable = matches!(kind, PillKind::Error) || (kind == PillKind::Off && !self.fw.busy());
         Some(h_flex()
             .id("firmware-pill")
+            .when(clickable, |d| d.role(Role::Button).aria_label(text.clone()))
+            .test_support()
             .flex_shrink_1()
             .min_w_0()
             .h(px(22.))
@@ -586,8 +588,8 @@ impl Studio {
             .overflow_y_scroll()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_none().text_xl().font_weight(FontWeight::BOLD).text_center().child(title))
-            .child(div().max_w(px(560.)).text_sm().text_color(color(theme::TEXT_SOFT)).text_center().child(body))
+            .child(div().flex_none().text_xl().font_weight(FontWeight::BOLD).text_center().child(tui::screen_text(title)))
+            .child(div().max_w(px(560.)).text_sm().text_color(color(theme::TEXT_SOFT)).text_center().child(tui::screen_text(body)))
             .when_some(progress, |d, pct| {
                 d.child(
                     h_flex()
@@ -599,7 +601,7 @@ impl Studio {
                 )
             })
             .when_some(note, |d, n| {
-                d.child(div().max_w(px(560.)).text_xs().text_color(color(theme::TEXT_DIM)).text_center().child(n))
+                d.child(div().max_w(px(560.)).text_xs().text_color(color(theme::TEXT_DIM)).text_center().child(tui::screen_text(n)))
             })
             .when_some(access_row, |d, row| d.child(div().w(px(520.)).child(row)))
             .when(by_hand, |d| {
@@ -700,7 +702,7 @@ impl Studio {
     pub(super) fn open_keyboard_details(&self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, cx| {
-            let dialog = dialog.title("Keyboard details").w(px(560.));
+            let dialog = dialog.title(tui::screen_text("Keyboard details")).w(px(560.));
             let Some(editor) = view.upgrade() else { return dialog };
             dialog.child(editor.read(cx).render_keyboard_details(&view))
         });
@@ -843,6 +845,10 @@ impl Studio {
             };
             v_flex()
                 .id(("history", ix))
+                .role(Role::Button)
+                .aria_label(format!("{} · {}", c.short, c.subject))
+                .aria_selected(selected)
+                .test_support()
                 .w_full()
                 .flex_none()
                 .gap(px(2.))
@@ -916,6 +922,9 @@ impl Studio {
             .child(
                 v_flex()
                     .id("history-list")
+                    .role(Role::Region)
+                    .aria_label("Saved versions")
+                    .test_support()
                     .flex_1()
                     .min_h_0()
                     .gap(px(1.))

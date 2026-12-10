@@ -23,6 +23,7 @@ use zmk_firmware::toolchain::{Readiness, Toolchain};
 use zmk_firmware::usb::UsbIds;
 
 use crate::debug_state::DebugStateWriter;
+use crate::agent::PathTarget;
 use crate::discover::{self, Keyboard};
 use crate::firmware::{Firmware, SetupState};
 use crate::github;
@@ -492,11 +493,7 @@ impl Welcome {
 
     /// "No, that's not my keyboard": pick its layout file.
     fn choose_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(keys) = self.preview.as_ref().and_then(|p| p.keymap.layers().first()).map(|l| l.bindings.len())
-        else {
-            return;
-        };
-        let Some(keymap) = self.chosen_path() else { return };
+        let Some(keymap) = self.chosen_path().filter(|_| self.preview.is_some()) else { return };
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -507,27 +504,63 @@ impl Welcome {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(file) = paths.into_iter().next() else { return };
             this.update_in(cx, |this, window, cx| {
-                match (shell::layout_from(&file, keys), std::fs::canonicalize(&keymap)) {
-                    (Some(layout), Ok(keymap)) => {
-                        let file = std::fs::canonicalize(&file).unwrap_or(file);
-                        Settings::update(|s| {
-                            s.layouts.insert(keymap, crate::settings::LayoutChoice::File(file));
-                        });
-                        this._layout = None;
-                        if let Some(preview) = &mut this.preview {
-                            preview.layout = layout;
-                            preview.manually_chosen = true;
-                            preview.fallback_grid = false;
-                        }
-                        this.step(Step::Shape, window, cx);
-                    }
-                    _ => this.message = Some(format!("{} has no layout with {keys} keys.", file.display())),
+                if this.chosen_path().as_ref() != Some(&keymap) {
+                    return;
                 }
-                cx.notify();
+                if let Err(message) = this.use_layout(file, window, cx) {
+                    this.message = Some(message);
+                    cx.notify();
+                }
             })
             .ok();
         })
         .detach();
+    }
+
+    fn use_layout(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let preview = self.preview.as_ref().ok_or("Choose a keymap first.")?;
+        let keys = preview.keymap.layers().first().ok_or("The keymap has no layers.")?.bindings.len();
+        let keymap = self.chosen_path().and_then(|path| path.canonicalize().ok()).ok_or("The keymap file is unavailable.")?;
+        let layout = shell::layout_from(&file, keys)
+            .ok_or_else(|| format!("{} has no layout with {keys} keys.", file.display()))?;
+        let file = file.canonicalize().unwrap_or(file);
+        Settings::update(|s| {
+            s.layouts.insert(keymap, crate::settings::LayoutChoice::File(file));
+        });
+        self._layout = None;
+        if let Some(preview) = &mut self.preview {
+            preview.layout = layout;
+            preview.manually_chosen = true;
+            preview.fallback_grid = false;
+        }
+        self.step(Step::Shape, window, cx);
+        cx.notify();
+        Ok(())
+    }
+
+    pub(crate) fn assistant_choose_path(
+        &mut self,
+        target: PathTarget,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !path.is_absolute() {
+            return Err("Supply an absolute path.".into());
+        }
+        if self.cloning {
+            return Err("Wait for the keyboard download to finish.".into());
+        }
+        match target {
+            PathTarget::Keymap if matches!(self.page, Page::Choose | Page::Step(Step::Keymap)) => {
+                self.open_path(path, window, cx)
+            }
+            PathTarget::Layout if matches!(self.page, Page::Step(Step::Gallery)) => {
+                self.use_layout(path, window, cx)
+            }
+            PathTarget::Keymap => Err("Open the keyboard chooser or the keymap step first.".into()),
+            PathTarget::Layout => Err("Open the layout gallery first.".into()),
+        }
     }
 
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -540,23 +573,24 @@ impl Welcome {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
-            this.update_in(cx, |this, window, cx| this.open_path(path, window, cx)).ok();
+            this.update_in(cx, |this, window, cx| {
+                if let Err(message) = this.open_path(path, window, cx) {
+                    this.message = Some(message);
+                    cx.notify();
+                }
+            }).ok();
         })
         .detach();
     }
 
     /// A file or folder from the picker.
-    fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        match discover::keymap_for(&path) {
-            Some(keymap) => self.choose(keymap, window, cx),
-            None => {
-                self.message = Some(format!(
-                    "No keymap in {}. Choose your zmk-config folder, or a .keymap file.",
-                    path.display()
-                ));
-                cx.notify();
-            }
-        }
+    fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let keymap = discover::keymap_for(&path).ok_or_else(|| format!(
+            "No keymap in {}. Choose your zmk-config folder, or a .keymap file.",
+            path.display()
+        ))?;
+        self.choose(keymap, window, cx);
+        Ok(())
     }
 
     /// Clone the typed repository into the home folder and open its keymap.
@@ -693,11 +727,9 @@ impl Welcome {
         cx.notify();
     }
 
-    fn write_debug_state(&self, window: &Window, cx: &App) {
-        let Some(writer) = &self.debug_state else { return };
+    pub(crate) fn assistant_context(&self, cx: &App) -> serde_json::Value {
         if self.splash_frame.is_some() {
-            writer.write_value(window.bounds(), json!({ "screen": "splash" }));
-            return;
+            return json!({ "screen": "splash" });
         }
         let page = match &self.page {
             Page::Choose => json!({ "name": "choose" }),
@@ -705,9 +737,7 @@ impl Welcome {
             Page::Step(Step::Gallery) => self.gallery_debug_state(cx),
             Page::Step(step) => json!({ "name": step.name() }),
         };
-        writer.write_value(
-            window.bounds(),
-            json!({
+        json!({
                 "screen": "welcome",
                 "switching": self.switching,
                 "scanning": self.scanning,
@@ -722,8 +752,20 @@ impl Welcome {
                 "cloning": self.cloning,
                 "clone_error": self.clone_error,
                 "looking_up_layout": self._layout.is_some(),
-            }),
-        );
+                "preview": self.preview.as_ref().map(|preview| json!({
+                    "name": preview.name, "layout": preview.layout.name,
+                    "key_count": preview.layout.keys.len(),
+                    "fallback_layout": preview.fallback_grid,
+                    "manually_chosen": preview.manually_chosen,
+                })),
+                "firmware": self.firmware.as_ref().map(|(_, firmware)| firmware.debug()),
+        })
+    }
+
+    fn write_debug_state(&self, window: &Window, cx: &App) {
+        if let Some(writer) = &self.debug_state {
+            writer.write_value(window.bounds(), self.assistant_context(cx));
+        }
     }
 
     // --- drawing -------------------------------------------------------------
@@ -773,6 +815,10 @@ impl Welcome {
             let picture = self.pictures.get(ix).and_then(|p| p.clone());
             h_flex()
                 .id(("keyboard", ix))
+                .role(Role::Button)
+                .aria_label(k.name.clone())
+                .aria_selected(selected)
+                .test_support()
                 .w_full()
                 .flex_none()
                 .gap(px(12.))
@@ -912,7 +958,7 @@ impl Welcome {
             .w_full()
             .p(px(24.))
             .gap(px(18.))
-            .child(div().text_xl().font_weight(FontWeight::BOLD).child(title))
+            .child(div().text_xl().font_weight(FontWeight::BOLD).child(tui::screen_text(title)))
             .child(div().w_full().when(step == Step::Shape && self.preview.is_some(), |d| d.h(px(240.))).child(content))
             .when_some(self.message.clone(), |d, m| {
                 d.child(div().text_sm().text_color(color(theme::RED)).child(m))
@@ -929,11 +975,11 @@ impl Welcome {
             .gap(px(14.))
             .child(div().w(px(250.)).max_w_full().h(px(134.))
                 .child(illustration::connection_picture(self.connection_art.clone(), found)))
-            .child(div().w_full().text_color(color(theme::TEXT_SOFT)).child(if found {
+            .child(div().w_full().text_color(color(theme::TEXT_SOFT)).child(tui::screen_text(if found {
             "Keyboard connected."
         } else {
             "Looking for your keyboard over USB. Connect it with a data cable, using the left half for a split keyboard."
-        }));
+        })));
         let buttons = h_flex().flex_wrap().gap(px(8.))
             .when(self.switching, |d| d.child(tui::button("cancel").ghost().label("Cancel")
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Cancel)))))
@@ -949,6 +995,10 @@ impl Welcome {
             let on = self.source == source;
             h_flex()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(name)
+                .aria_selected(on)
+                .test_support()
                 .flex_1()
                 .min_w_0()
                 .px(px(16.))
@@ -1003,7 +1053,7 @@ impl Welcome {
                 .w_full()
                 .max_w(px(760.))
                 .gap(px(8.))
-                .child(tui::input(&self.address))
+                .child(tui::input(&self.address).id("github-address").aria_label("GitHub repository"))
                 .child(
                     div()
                         .text_xs()

@@ -8,10 +8,11 @@ use std::rc::Rc;
 use futures::StreamExt as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
+use gpui_kit::prelude::FluentBuilder;
 use zmk_core::keymap::Keymap;
 use zmk_core::layout::PhysicalLayout;
 
-use crate::agent::{self, Bridge};
+use crate::agent::{self, AppSurface, Bridge, ToolCall};
 use crate::debug_state::DebugStateWriter;
 use crate::layouts::{self, Cache, Request};
 use crate::settings::Settings;
@@ -158,13 +159,54 @@ impl Shell {
     pub fn new(start: Start, launch: Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (assistant, requests) = match Bridge::start() {
             Ok((bridge, mut requests)) => {
-                let task = cx.spawn(async move |this, cx| {
+                let task = cx.spawn_in(window, async move |this, cx| {
                     while let Some(request) = requests.next().await {
-                        let outcome = this.update(cx, |this, cx| match &this.screen {
-                            Some(Screen::Studio(studio)) => studio.update(cx, |studio, cx| {
-                                studio.assistant_tool(request.call, cx)
-                            }),
-                            _ => Err("Open a keyboard in ALI, then try again.".into()),
+                        let outcome = cx.update(|window, cx| {
+                            let Some(shell) = this.upgrade() else {
+                                return Err("The ALI window closed.".into());
+                            };
+                            // Dispatch outside a Shell entity update: input can
+                            // emit events that switch the active screen.
+                            match request.call {
+                                call @ (ToolCall::Read | ToolCall::Preview(_) | ToolCall::Apply(_)) => {
+                                    if matches!(call, ToolCall::Apply(_)) && window.has_active_dialog(cx) {
+                                        return Err("Finish the open ALI dialog first.".into());
+                                    }
+                                    let studio = match &shell.read(cx).screen {
+                                        Some(Screen::Studio(studio)) => studio.clone(),
+                                        _ => return Err("Open a keyboard in ALI, then try again.".into()),
+                                    };
+                                    studio.update(cx, |studio, cx| studio.assistant_tool(call, cx))
+                                }
+                                call => {
+                                    AppSurface::update_frame(window, cx);
+                                    let dialog_open = window.has_active_dialog(cx);
+                                    let mut state = shell.read(cx).assistant_context(window, cx);
+                                    state["dialog_open"] = serde_json::json!(dialog_open);
+                                    let surface = AppSurface::read(window, state);
+                                    match call {
+                                        ToolCall::ReadApp => Ok(surface.into_context()),
+                                        ToolCall::Interact(input) => {
+                                            surface.interact(input, window, cx)
+                                        }
+                                        ToolCall::ChoosePath(choice) => {
+                                            surface.check_revision(&choice.revision, false)?;
+                                            if dialog_open {
+                                                return Err("Finish the open ALI dialog first.".into());
+                                            }
+                                            let welcome = match &shell.read(cx).screen {
+                                                Some(Screen::Welcome(welcome)) => welcome.clone(),
+                                                _ => return Err("Open the keyboard chooser first.".into()),
+                                            };
+                                            welcome.update(cx, |welcome, cx| {
+                                                welcome.assistant_choose_path(choice.target, choice.path, window, cx)
+                                            })?;
+                                            Ok(serde_json::json!({ "dispatched": true }))
+                                        }
+                                        _ => unreachable!("keymap tools handled above"),
+                                    }
+                                }
+                            }
                         });
                         let Ok(outcome) = outcome else { break };
                         request.reply.send(outcome).ok();
@@ -219,6 +261,18 @@ impl Shell {
             shell.check_update(false, cx);
         }
         shell
+    }
+
+    fn assistant_context(&self, window: &Window, cx: &App) -> serde_json::Value {
+        let mut state = match &self.screen {
+            Some(Screen::Studio(studio)) => studio.read(cx).assistant_context(window, cx),
+            Some(Screen::Welcome(welcome)) => welcome.read(cx).assistant_context(cx),
+            None => serde_json::json!({ "screen": "opening" }),
+        };
+        state["app_update"] = serde_json::json!({
+            "checking": self.checking_update, "ready": self.update_ready,
+        });
+        state
     }
 
     fn update_status(&self, message: String, cx: &mut Context<Self>) {
@@ -374,5 +428,9 @@ impl Render for Shell {
         gpui_kit::component::v_flex()
             .size_full()
             .child(div().flex_1().min_h_0().w_full().children(child))
+            .when(self.update_ready, |shell| shell.child(div().px_3().py_1()
+                .bg(crate::theme::color(crate::theme::BG_DARK))
+                .text_color(crate::theme::color(crate::theme::TEXT))
+                .child("ALI update ready. Reopen the app when you’re ready.")))
     }
 }
