@@ -263,8 +263,19 @@ impl Studio {
         });
     }
 
-    pub(super) fn render_firmware_pill(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_firmware_status(&self, size: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.fw.repo.is_none() {
+            return Some(
+                crate::tui::text_action("standalone-keymap", "Standalone keymap", size, theme::TEXT_SOFT)
+                    .tooltip("Open a keyboard config to send updates")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_not_a_config_dialog(window, cx)))
+                    .into_any_element(),
+            );
+        }
         let (kind, text) = self.fw.pill(&self.saved_source, self.dirty());
+        if matches!(kind, PillKind::Stale) && self.dirty() {
+            return None;
+        }
         let dot = match kind {
             PillKind::Off => theme::TEXT_DIM,
             PillKind::Stale | PillKind::Busy => theme::AMBER,
@@ -277,7 +288,7 @@ impl Studio {
             _ => div().flex_none().size(px(7.)).rounded_full().bg(color(dot)).into_any_element(),
         };
         let clickable = matches!(kind, PillKind::Error) || (kind == PillKind::Off && !self.fw.busy());
-        h_flex()
+        Some(h_flex()
             .id("firmware-pill")
             .flex_shrink_1()
             .min_w_0()
@@ -285,11 +296,7 @@ impl Studio {
             .px(px(10.))
             .gap(px(8.))
             .items_center()
-            .rounded(px(11.))
-            .border_1()
-            .border_color(color(theme::BORDER))
-            .bg(color(theme::BG))
-            .text_xs()
+            .text_size(size)
             .child(marker)
             .child(div().min_w_0().truncate().child(text))
             .when(clickable, |d| {
@@ -308,7 +315,7 @@ impl Studio {
                     },
                 ))
             })
-            .into_any_element()
+            .into_any_element())
     }
 
     fn sheet_action(&mut self, action: SheetAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -693,45 +700,52 @@ impl Studio {
         )
     }
 
-    /// What the Keyboard pane holds.
-    pub(super) fn render_firmware_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn open_keyboard_details(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let dialog = dialog.title("Keyboard details").w(px(560.));
+            let Some(editor) = view.upgrade() else { return dialog };
+            dialog.child(editor.read(cx).render_keyboard_details(&view))
+        });
+    }
+
+    fn render_keyboard_details(&self, view: &WeakEntity<Self>) -> Div {
         let row = |label: &'static str, value: String| {
             h_flex()
                 .gap(px(8.))
                 .text_xs()
                 .child(div().w(px(72.)).flex_none().text_color(color(theme::TEXT_DIM)).child(label))
-                .child(div().flex_1().min_w_0().truncate().child(value))
+                .child(div().flex_1().min_w_0().child(value))
         };
-        let mut section = v_flex().w_full().pt(px(14.)).pb(px(10.)).px(px(12.)).gap(px(5.));
-        let Some(repo) = &self.fw.repo else {
-            return section
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(color(theme::TEXT_DIM))
-                        .child(self.fw.unavailable.clone().unwrap_or_default()),
-                )
-                .into_any_element();
-        };
+        let mut section = v_flex().w_full().gap_2();
+        let Some(repo) = &self.fw.repo else { return section };
         let target = self.fw.target.as_ref().map(|t| t.name().to_string()).unwrap_or_else(|| "none".into());
         let on_kb = match &self.fw.on_keyboard {
             Some(f) => format!("{} · {}", f.commit.clone().unwrap_or_else(|| "uncommitted".into()), ago(f.at)),
             None => "not from here yet".into(),
         };
         section = section
-            .child(row("config", tilde(&repo.root)))
-            .child(row("firmware", target))
-            .child(row("on it", on_kb))
+            .child(row("Config", tilde(&repo.root)))
+            .child(row("Firmware", target))
+            .child(row("Installed", on_kb))
+            .when_some(self.fw.unavailable.clone(), |d, message| {
+                d.child(div().text_sm().text_color(color(theme::AMBER)).child(message))
+            })
             .child(
                 Checkbox::new("auto-build")
                     .small()
                     .checked(self.fw.auto_build)
                     .label("Prepare after saving")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.fw.auto_build = *checked;
-                        Settings::update(|s| s.auto_build = *checked);
-                        cx.notify();
-                    })),
+                    .on_click({
+                        let view = view.clone();
+                        move |checked, _, cx| {
+                            view.update(cx, |this, cx| {
+                                this.fw.auto_build = *checked;
+                                Settings::update(|s| s.auto_build = *checked);
+                                cx.notify();
+                            }).ok();
+                        }
+                    }),
             );
         if self.fw.git {
             section = section.child(
@@ -739,14 +753,19 @@ impl Studio {
                     .small()
                     .checked(self.fw.auto_commit)
                     .label("Keep saves in History")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.fw.auto_commit = *checked;
-                        Settings::update(|s| s.auto_commit = *checked);
-                        cx.notify();
-                    })),
+                    .on_click({
+                        let view = view.clone();
+                        move |checked, _, cx| {
+                            view.update(cx, |this, cx| {
+                                this.fw.auto_commit = *checked;
+                                Settings::update(|s| s.auto_commit = *checked);
+                                cx.notify();
+                            }).ok();
+                        }
+                    }),
             );
         }
-        section.into_any_element()
+        section
     }
 
     pub(super) fn toggle_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {

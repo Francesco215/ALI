@@ -42,6 +42,7 @@ pub struct StudioOptions {
     /// "unchanged since the last write" check sees every screen.
     pub debug_state: Option<Rc<DebugStateWriter>>,
     pub initial_status: String,
+    pub show_initial_status: bool,
     /// The layout is a stand-in: download the real one in the background.
     pub upgrade: Option<crate::shell::Upgrade>,
     /// Start the one-time build tools download right away.
@@ -57,7 +58,7 @@ pub enum StudioEvent {
     ChooseKeyboard,
     /// `:setup`: run the first-run setup again.
     Setup,
-    /// The top bar's Assistant button.
+    /// Show the Assistant setup command.
     OpenAssistant,
     UpdateApp,
 }
@@ -270,8 +271,8 @@ impl Studio {
             search,
             line: None,
             command,
-            status: options.initial_status,
-            log: Vec::new(),
+            status: if options.show_initial_status { options.initial_status.clone() } else { String::new() },
+            log: vec![(activity_time(), options.initial_status)],
             tour: options.tour.then(Tour::default),
             plugged: false,
             focus,
@@ -822,6 +823,10 @@ impl Studio {
         if self.line.is_some() {
             return self.line_keystroke(keystroke, window, cx);
         }
+        // A tab-focused control uses Enter to activate itself.
+        if key == "enter" && self.focus.contains_focused(window, cx) && !self.focus.is_focused(window) {
+            return false;
+        }
         self.normal_keystroke(keystroke, window, cx)
     }
 
@@ -899,8 +904,7 @@ impl Studio {
         if self.status.is_empty() || self.log.last().is_some_and(|(_, last)| *last == self.status) {
             return;
         }
-        let time = chrono::Local::now().format("%H:%M:%S").to_string();
-        self.log.push((time, self.status.clone()));
+        self.log.push((activity_time(), self.status.clone()));
         if self.log.len() > LOG_LIMIT {
             self.log.remove(0);
         }
@@ -944,18 +948,22 @@ impl Studio {
 
 impl EventEmitter<StudioEvent> for Studio {}
 
+fn activity_time() -> String {
+    chrono::Local::now().format("%H:%M:%S").to_string()
+}
+
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.record_status();
-        let status_line = self.render_status_line(cx);
+        let text = crate::tui::editor_text(window);
+        let status_line = self.render_status_line(text, cx);
         let conflict = self.render_conflict(cx);
-        let left = self.render_left(cx);
+        let left = self.render_left(text, cx);
         let keymap = self.render_keymap_pane(window, cx);
-        let bottom = self.render_bottom(cx);
         let history = self.history_open.then(|| self.render_history(cx));
         let editor = self.render_editor(cx);
         let completions = self.render_completions(cx);
-        let hints = self.render_hint_bar(cx);
+        let hints = self.render_hint_bar(text, cx);
         let update = self.render_update_screen(cx);
         v_flex()
             .size_full()
@@ -974,11 +982,12 @@ impl Render for Studio {
                     .min_h_0()
                     .w_full()
                     .items_stretch()
-                    .gap(px(10.))
-                    .p(px(10.))
-                    .pt(px(14.))
+                    .gap(text * 0.62)
+                    .px(text * 0.62)
+                    .pb(text * 0.44)
+                    .pt(text * 1.08)
                     .child(left)
-                    .child(v_flex().flex_1().min_w_0().h_full().gap(px(14.)).child(keymap).child(bottom))
+                    .child(v_flex().flex_1().min_w_0().h_full().child(keymap))
                     .children(history)
                     .children(completions)
                     .children(editor)

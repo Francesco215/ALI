@@ -645,7 +645,7 @@ impl Firmware {
         }
     }
 
-    /// One line for the top bar's firmware pill, and its kind.
+    /// One line of firmware status, and its kind.
     pub fn pill(&self, saved_source: &str, dirty: bool) -> (PillKind, String) {
         if self.unavailable.is_some() {
             return (PillKind::Off, "Not a keyboard config".into());

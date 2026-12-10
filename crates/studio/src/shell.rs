@@ -35,6 +35,7 @@ pub struct Loaded {
     pub layout: PhysicalLayout,
     /// The first status line.
     pub status: String,
+    pub show_status: bool,
     /// The layout is a stand-in and a real one can be downloaded.
     pub upgrade: Option<Upgrade>,
 }
@@ -62,7 +63,9 @@ fn load_with_selection(path: &Path, launch: &Launch, selection: Option<PhysicalL
     let resolved = layouts::resolve(&request, explicit, &Cache::standard());
     let layout = &resolved.layout;
     let mut status = format!("Loaded {} layers, {} keys ({})", keymap.layers().len(), layout.keys.len(), layout.name);
-    if let Some(layer) = keymap.layers().iter().find(|l| l.bindings.len() != layout.keys.len()) {
+    let mismatched = keymap.layers().iter().find(|l| l.bindings.len() != layout.keys.len());
+    let show_status = mismatched.is_some() || !resolved.is_real() || resolved.note.is_some();
+    if let Some(layer) = mismatched {
         status = format!(
             "Warning: layer {} has {} bindings but the layout has {} keys",
             layer.title(),
@@ -80,7 +83,7 @@ fn load_with_selection(path: &Path, launch: &Launch, selection: Option<PhysicalL
         status = format!("{status} ({note})");
     }
     let upgrade = (!resolved.download.is_empty()).then(|| Upgrade { request, wanted: resolved.download.clone() });
-    Ok(Loaded { fallback_grid: !resolved.is_real(), keymap, layout: resolved.layout, status, upgrade })
+    Ok(Loaded { fallback_grid: !resolved.is_real(), keymap, layout: resolved.layout, status, show_status, upgrade })
 }
 
 /// The layout file the user picked for this keymap, if it still fits it.
@@ -338,6 +341,7 @@ impl Shell {
             layout: loaded.layout,
             debug_state: self.debug_state.clone(),
             initial_status: loaded.status,
+            show_initial_status: loaded.show_status,
             upgrade: loaded.upgrade,
             start_setup: opening.start_setup,
             firmware: opening.firmware,

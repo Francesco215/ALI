@@ -10,7 +10,7 @@ use zmk_core::keycodes::KeycodeCatalog;
 use zmk_core::keymap::Binding;
 use zmk_core::layout::{KeyGeometry, PhysicalLayout};
 
-use crate::theme::{self, alpha, color};
+use crate::theme::{self, color};
 
 /// Maximum space kept free around the keyboard inside the canvas, in logical px.
 const CANVAS_PADDING: f32 = 28.0;
@@ -390,37 +390,32 @@ pub fn paint_keyboard(
     let side = (scale * 0.055).clamp(2.0, 5.0);
     let lift = |i: usize| if paint.selected == Some(i) { -side * 0.6 } else { 0.0 };
 
-    // The glow under the selected key, first so its neighbours sit on it.
-    if let Some((i, key)) = paint.selected.and_then(|i| Some((i, paint.layout.keys.get(i)?))) {
-        for (grow, a) in [(9.0, 0.05), (6.0, 0.09), (3.5, 0.15)] {
-            let outline = key_outline(key, KEY_GAP - grow / scale, &t);
-            fill_polygon(&shifted(outline, lift(i)), alpha(theme::GREEN, a), window);
-        }
-    }
-
     for (i, key) in paint.layout.keys.iter().enumerate() {
         let selected = paint.selected == Some(i);
         let marked = paint.marked.get(i).copied().unwrap_or(false);
         let face = if selected {
-            color(0x2b3a36)
+            color(theme::GREEN)
         } else if paint.hovered == Some(i) {
             color(0x2f344d)
         } else {
             color(theme::SURFACE)
         };
-        let (rim, edge) = if selected {
-            (color(theme::GREEN), 2.0)
-        } else if marked {
-            (color(theme::AMBER), 2.0)
-        } else {
-            (color(theme::BORDER_STRONG), 1.0)
-        };
         let dim = paint.dimmed.get(i).copied().unwrap_or(false);
         let fade = |c: Hsla| if dim { c.opacity(0.3) } else { c };
         let outline = |inset: f32, dy: f32| shifted(key_outline(key, inset, &t), dy);
         fill_polygon(&outline(KEY_GAP, side + lift(i)), fade(color(0x0e0f16)), window);
-        fill_polygon(&outline(KEY_GAP, lift(i)), fade(rim), window);
-        fill_polygon(&outline(KEY_GAP + edge / scale, lift(i)), fade(face), window);
+        let face_inset = if selected {
+            KEY_GAP
+        } else {
+            let (rim, edge) = if marked {
+                (color(theme::AMBER), 2.0)
+            } else {
+                (color(theme::BORDER_STRONG), 1.0)
+            };
+            fill_polygon(&outline(KEY_GAP, lift(i)), fade(rim), window);
+            KEY_GAP + edge / scale
+        };
+        fill_polygon(&outline(face_inset, lift(i)), fade(face), window);
     }
 
     // Below this size the legends run together, even at their smallest font.
@@ -438,7 +433,7 @@ pub fn paint_keyboard(
         let hint_size = (scale * 0.155).clamp(7.0, 11.0);
         let selected = paint.selected == Some(i);
         let main_color = if selected {
-            color(0xc3f08a)
+            color(theme::BG)
         } else if label.muted {
             color(theme::TEXT_DIM)
         } else if paint.upper_layer && label.kind == KeyKind::Plain {
@@ -447,7 +442,7 @@ pub fn paint_keyboard(
             color(theme::TEXT)
         };
         let hint_color = if selected {
-            color(theme::GREEN)
+            color(theme::BG)
         } else {
             color(match label.kind {
                 KeyKind::Hold => theme::AMBER,
