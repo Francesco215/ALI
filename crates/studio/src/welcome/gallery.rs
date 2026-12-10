@@ -268,7 +268,7 @@ impl Welcome {
                 d.child(div().text_sm().text_color(color(theme::RED)).child(message))
             })
             .child(buttons);
-        centered(pane(format!("Setup · {} of 3", Step::Gallery.number()), theme::GREEN, body)
+        centered(pane(format!("Setup · {} of 2", Step::Gallery.number()), theme::GREEN, body)
             .w(rems(50.375)).max_w(relative(0.96)))
     }
 

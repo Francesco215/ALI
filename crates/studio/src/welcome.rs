@@ -18,16 +18,13 @@ use serde_json::json;
 use zmk_core::keycodes::KeycodeCatalog;
 use zmk_core::keymap::Keymap;
 use zmk_core::layout::PhysicalLayout;
-use zmk_firmware::config::ConfigRepo;
-use zmk_firmware::toolchain::{Readiness, Toolchain};
 use zmk_firmware::usb::UsbIds;
 
 use crate::debug_state::DebugStateWriter;
 use crate::agent::PathTarget;
 use crate::discover::{self, Keyboard};
-use crate::firmware::{Firmware, SetupState};
 use crate::github;
-use crate::illustration::{self, Art, Part, Scene};
+use crate::illustration::{self, Art, Part};
 use crate::keyboard::{KeyLabel, KeyboardPaint, paint_keyboard};
 use crate::layouts;
 use crate::settings::Settings;
@@ -41,9 +38,8 @@ mod device;
 use gallery::ShapeGallery;
 
 pub enum WelcomeEvent {
-    /// Open this keymap. `setup`: start the one-time download first; `tour`:
-    /// show the first steps (after the setup).
-    Open { keymap: PathBuf, setup: bool, tour: bool },
+    /// Open this keymap and optionally show the first-change tour.
+    Open { keymap: PathBuf, tour: bool },
     /// Back to the keymap that was open (Ctrl+O or `:setup`, then Cancel).
     Cancel,
 }
@@ -62,8 +58,6 @@ pub enum Start {
 #[derive(Clone)]
 enum Page {
     Choose,
-    /// The chosen keyboard needs the build tools first.
-    Setup { keymap: PathBuf, update: bool },
     Step(Step),
 }
 
@@ -75,7 +69,6 @@ enum Step {
     Keymap,
     Shape,
     Gallery,
-    Tools,
 }
 
 impl Step {
@@ -83,7 +76,6 @@ impl Step {
         match self {
             Step::Plug | Step::Device => 1,
             Step::Gallery | Step::Shape | Step::Keymap => 2,
-            Step::Tools => 3,
         }
     }
 
@@ -94,7 +86,6 @@ impl Step {
             Step::Keymap => "keymap",
             Step::Shape => "shape",
             Step::Gallery => "gallery",
-            Step::Tools => "tools",
         }
     }
 
@@ -135,7 +126,6 @@ pub struct Welcome {
     pictures: Vec<Option<Rc<Art>>>,
     connection_art: Rc<Art>,
     /// The left half of the keyboard being set up, for the download page.
-    setup_half: Option<Rc<Art>>,
     /// The ZMK keyboards on USB, by name.
     connected: Vec<String>,
     source: Source,
@@ -149,7 +139,6 @@ pub struct Welcome {
     preview: Option<Preview>,
     /// The tools step's download and the keymap it is for, handed on to the
     /// editor.
-    firmware: Option<(PathBuf, Firmware)>,
     catalog: KeycodeCatalog,
     _scan: Option<Task<()>>,
     _device: Option<Task<()>>,
@@ -191,7 +180,7 @@ impl Welcome {
             })
             .ok();
         });
-        // Watches USB while it is asked for, and the download.
+        // Watches USB while it is asked for.
         let poll = cx.spawn_in(window, async move |this, cx| {
             let mut ticks = 0u32;
             loop {
@@ -202,11 +191,6 @@ impl Welcome {
                         if *frame == 16 {
                             this.dismiss_splash(window, cx);
                         } else if !cx.reduce_motion() {
-                            cx.notify();
-                        }
-                    }
-                    if let Some((_, fw)) = &mut this.firmware {
-                        if fw.poll().0 {
                             cx.notify();
                         }
                     }
@@ -276,7 +260,6 @@ impl Welcome {
                 &PhysicalLayout::from_json(layouts::CORNE, None).expect("the built-in Corne layout is valid"),
                 Part::Left,
             )),
-            setup_half: None,
             connected: Vec::new(),
             source: Source::Computer,
             address,
@@ -287,7 +270,6 @@ impl Welcome {
             open_after_clone: false,
             clone_error: None,
             preview: None,
-            firmware: None,
             catalog: KeycodeCatalog::bundled(),
             _scan: Some(scan),
             _device: None,
@@ -303,11 +285,6 @@ impl Welcome {
     }
 
     /// The download the tools step started, for the editor to carry on with.
-    pub fn take_firmware(&mut self, keymap: &Path) -> Option<Firmware> {
-        let same = self.firmware.as_ref().is_some_and(|(of, _)| of == keymap);
-        if same { self.firmware.take().map(|(_, firmware)| firmware) } else { None }
-    }
-
     /// Return keyboard input to the current setup or chooser page.
     pub fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.page, Page::Step(Step::Gallery)) {
@@ -363,7 +340,7 @@ impl Welcome {
                 this._device = None;
                 if matches!(this.page, Page::Step(Step::Device)) {
                     match result.map_err(|error| error.message).and_then(device::save) {
-                        Ok(keymap) => cx.emit(WelcomeEvent::Open { keymap, setup: false, tour: false }),
+                        Ok(keymap) => cx.emit(WelcomeEvent::Open { keymap, tour: false }),
                         Err(error) => this.message = Some(error),
                     }
                     cx.notify();
@@ -376,7 +353,6 @@ impl Welcome {
     fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.page.clone() {
             Page::Choose => self.continue_selected(window, cx),
-            Page::Setup { keymap, .. } => cx.emit(WelcomeEvent::Open { keymap, setup: true, tour: false }),
             Page::Step(Step::Plug) => self.step(Step::Keymap, window, cx),
             Page::Step(Step::Device) => self.open_from_device(window, cx),
             Page::Step(Step::Keymap) => match self.source {
@@ -389,16 +365,14 @@ impl Welcome {
             Page::Step(Step::Gallery) => self.confirm_shape(window, cx),
             Page::Step(Step::Shape) => {
                 if self.preview.is_some() {
-                    self.step(Step::Tools, window, cx);
+                    self.finish(cx);
                 }
             }
-            Page::Step(Step::Tools) => self.finish(cx),
         }
     }
 
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.page {
-            Page::Setup { .. } => self.go(Page::Choose, window, cx),
             Page::Step(Step::Plug) | Page::Choose => {
                 if self.switching {
                     cx.emit(WelcomeEvent::Cancel);
@@ -409,36 +383,23 @@ impl Welcome {
                 self.step(Step::Plug, window, cx);
             }
             Page::Step(Step::Shape | Step::Keymap) => self.step(Step::Plug, window, cx),
-            Page::Step(Step::Gallery | Step::Tools) => self.step(Step::Shape, window, cx),
+            Page::Step(Step::Gallery) => self.step(Step::Shape, window, cx),
         }
     }
 
     /// Into the editor, with the first steps shown.
     fn finish(&mut self, cx: &mut Context<Self>) {
         if let Some(keymap) = self.chosen_path() {
-            cx.emit(WelcomeEvent::Open { keymap, setup: false, tour: true });
+            cx.emit(WelcomeEvent::Open { keymap, tour: true });
         }
     }
 
-    /// Open `keymap`: in the setup, on to checking its shape; from the
-    /// chooser, by way of the download page when this computer cannot build
-    /// its firmware yet.
+    /// Preview the shape in setup, or open the editor from the chooser.
     fn choose(&mut self, keymap: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.page, Page::Step(_)) {
             self.preview_keymap(keymap, window, cx);
-            return;
-        }
-        let repo = ConfigRepo::discover(&keymap);
-        let part = repo.as_ref().and_then(|r| r.keymap_target()).map_or(Part::Whole, |t| Part::of_target(t.name()));
-        let readiness = repo.map(|repo| Toolchain::default().readiness(&repo));
-        match readiness {
-            Some(Readiness::Ready) | None => cx.emit(WelcomeEvent::Open { keymap, setup: false, tour: false }),
-            Some(r) => {
-                let explicit = shell::load_explicit(&self.launch).ok().flatten();
-                self.setup_half = layouts::picture_layout(&keymap, explicit.as_ref())
-                    .map(|l| Rc::new(Art::new(&l, part)));
-                self.go(Page::Setup { keymap, update: r == Readiness::Outdated }, window, cx);
-            }
+        } else {
+            cx.emit(WelcomeEvent::Open { keymap, tour: false });
         }
     }
 
@@ -480,7 +441,6 @@ impl Welcome {
         let name = self.keyboards[self.selected].name.clone();
         // The download belongs to the keymap it was started for: stepping
         // back and picking the same one again keeps it.
-        self.firmware = self.firmware.take().filter(|(of, _)| *of == keymap);
         self.preview = Some(Preview { fallback_grid: loaded.fallback_grid, manually_chosen: false, keymap: loaded.keymap, layout: loaded.layout, name });
         self._layout = loaded.upgrade.map(|upgrade| {
             cx.spawn(async move |this, cx| {
@@ -712,19 +672,6 @@ impl Welcome {
         }));
     }
 
-    /// "Download them": the tools, then a first build to catch problems now.
-    fn download(&mut self, cx: &mut Context<Self>) {
-        // Never two downloads into the same folder.
-        if self.firmware.as_ref().is_some_and(|(_, f)| f.busy()) {
-            return;
-        }
-        let (Some(keymap), Some(preview)) = (self.chosen_path(), &self.preview) else { return };
-        let mut firmware = Firmware::new(&keymap);
-        firmware.setup_and_build(preview.keymap.source().to_string(), None);
-        self.firmware = Some((keymap, firmware));
-        cx.notify();
-    }
-
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if std::env::var_os("STUDIO_TRACE_KEYS").is_some() {
             eprintln!("welcome key {:?}", event.keystroke);
@@ -794,7 +741,6 @@ impl Welcome {
         }
         let page = match &self.page {
             Page::Choose => json!({ "name": "choose" }),
-            Page::Setup { keymap, update } => json!({ "name": "setup", "keymap": keymap, "update": update }),
             Page::Step(Step::Gallery) => self.gallery_debug_state(cx),
             Page::Step(step) => json!({ "name": step.name() }),
         };
@@ -819,7 +765,6 @@ impl Welcome {
                     "fallback_layout": preview.fallback_grid,
                     "manually_chosen": preview.manually_chosen,
                 })),
-                "firmware": self.firmware.as_ref().map(|(_, firmware)| firmware.debug()),
         })
     }
 
@@ -965,45 +910,6 @@ impl Welcome {
         centered(pane("Open a keymap", theme::GREEN, body).w(rems(45.)).max_w(relative(0.96)))
     }
 
-    fn render_download(&self, keymap: PathBuf, update: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (title, text) = if update {
-            (
-                "Update the build tools",
-                "Your keyboard needs updated tools. You can edit while they download.",
-            )
-        } else {
-            (
-                "Get ready to update your keyboard",
-                "Download the tools once to build firmware for your keyboard. You can edit while they download.",
-            )
-        };
-        let later = keymap.clone();
-        let visual = self
-            .setup_half
-            .as_ref()
-            .map(|art| div().w(px(320.)).h(px(190.)).child(illustration::illustration(art.clone(), Scene::Download)));
-        let body = v_flex()
-            .w_full()
-            .items_center()
-            .gap_4()
-            .p_6()
-            .children(visual)
-            .child(tui::page_heading(title).text_center())
-            .child(div().text_sm().text_color(color(theme::TEXT_SOFT)).text_center().child(text))
-            .child(
-                h_flex()
-                    .gap(px(10.))
-                    .child(self.back_button(cx))
-                    .child(tui::button("not-now").ghost().label("Not now").on_click(cx.listener(
-                        move |_, _, _, cx| {
-                            cx.emit(WelcomeEvent::Open { keymap: later.clone(), setup: false, tour: false })
-                        },
-                    )))
-                    .child(self.primary(if update { "Update ⏎" } else { "Download (3 GB) ⏎" }, cx)),
-            );
-        centered(pane("Build tools", theme::PURPLE, body).w(rems(37.5)).max_w(relative(0.96)))
-    }
-
     /// One step: its title, a sentence, what it asks, and back / continue.
     fn render_step(&self, step: Step, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (title, (content, buttons)) = match step {
@@ -1012,7 +918,6 @@ impl Welcome {
             Step::Keymap => ("Open your keyboard config", self.keymap_step(cx)),
             Step::Shape => ("Does this look like your keyboard?", self.shape_step(cx)),
             Step::Gallery => return self.render_gallery(window, cx),
-            Step::Tools => ("Build tools", self.tools_step(cx)),
         };
         let body = v_flex()
             .id("setup-content")
@@ -1040,7 +945,7 @@ impl Welcome {
                 }
             })))
             .child(buttons);
-        centered(pane(format!("Setup · {} of 3", step.number()), theme::GREEN, body)
+        centered(pane(format!("Setup · {} of 2", step.number()), theme::GREEN, body)
             .w(rems(42.5)).max_w(relative(0.96)))
     }
 
@@ -1237,99 +1142,9 @@ impl Welcome {
         (content, buttons)
     }
 
-    fn tools_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
-        let line = |mark: &'static str, tone: u32, text: String| {
-            h_flex()
-                .gap(px(10.))
-                .items_start()
-                .child(div().w(px(14.)).flex_none().text_color(color(tone)).child(mark))
-                .child(div().flex_1().min_w_0().child(text))
-        };
-        let repo = self.chosen_path().and_then(|k| ConfigRepo::discover(&k));
-        let readiness = repo.as_ref().map(|r| Toolchain::default().readiness(r));
-        let mut list = v_flex().w_full();
-        // The download offer, or trying a failed one again.
-        let mut offer: Option<&'static str> = None;
-        let continue_label;
-        let state = self.firmware.as_ref().map(|(_, f)| (f.setup.clone(), f.readiness.clone()));
-        match (readiness, state) {
-            (None, _) => {
-                list = list.child(line(
-                    "○",
-                    theme::AMBER,
-                    "You can edit and save this keymap. Sending it to a keyboard requires a zmk-config folder."
-                        .into(),
-                ));
-                continue_label = "Continue ⏎";
-            }
-            (_, Some((SetupState::Running(step), _))) => {
-                list = list
-                    .child(
-                        h_flex()
-                            .gap(px(10.))
-                            .child(Spinner::new().xsmall())
-                            .child(div().flex_1().min_w_0().text_color(color(theme::AMBER)).child(step)),
-                    )
-                    .child(
-                        div()
-                            .pt(px(6.))
-                            .text_sm()
-                            .text_color(color(theme::TEXT_DIM))
-                            .child("The download can finish while you edit."),
-                    );
-                continue_label = "Open editor ⏎";
-            }
-            (_, Some((SetupState::Failed(error), _))) => {
-                list = list.child(line("✗", theme::RED, crate::firmware::setup_error_line(&error)));
-                offer = Some("Try again");
-                continue_label = "Later ⏎";
-            }
-            (Some(Readiness::Ready), _) | (_, Some((SetupState::Idle, Readiness::Ready))) => {
-                list = list.child(line("✓", theme::GREEN, "The building tools are on this computer".into()));
-                continue_label = "Continue ⏎";
-            }
-            (Some(readiness), _) => {
-                let text = if readiness == Readiness::Outdated {
-                    "Update the tools to build firmware for this keyboard."
-                } else {
-                    "Download the tools once to build firmware for this keyboard, or edit now and download later."
-                };
-                list = list.child(line("○", theme::AMBER, text.into()));
-                offer = Some("Download tools (3 GB)");
-                continue_label = "Later ⏎";
-            }
-        }
-        let mut buttons = h_flex().flex_wrap().gap(px(10.)).child(self.back_button(cx)).child(div().flex_1());
-        // Downloading 3 GB takes a deliberate click: Enter is "Later".
-        buttons = match offer {
-            Some(label) => buttons
-                .child(
-                    tui::button("later")
-                        .ghost()
-                        .label(continue_label)
-                        .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
-                )
-                .child(
-                    tui::button("download")
-                        .primary()
-                        .label(label)
-                        .on_click(cx.listener(|this, _, _, cx| this.download(cx))),
-                ),
-            None => buttons.child(self.primary(continue_label, cx)),
-        };
-        let laptop = div().relative().w(px(110.)).h(px(90.))
-            .child(svg().path("icons/laptop.svg").size_full().text_color(color(theme::TEXT_SOFT)))
-            .child(div().absolute().top(px(27.)).left(px(44.)).child(
-                svg().path("icons/arrow-down-to-line.svg").size(px(22.)).text_color(color(theme::CYAN))
-            ));
-        let content = v_flex().items_center().gap(px(12.)).child(laptop).child(list);
-        (content.into_any_element(), buttons)
-    }
-
     fn render_hints(&self) -> Div {
         let hints: &[(&str, &str)] = match &self.page {
             Page::Choose => &[("↑ ↓", "choose"), ("enter", "open"), ("o", "other folder")],
-            Page::Setup { .. } => &[("enter", "download"), ("esc", "back")],
             Page::Step(_) => &[],
         };
         tui::hint_bar().children(hints.iter().map(|(k, l)| tui::hint(*k, *l)))
@@ -1382,7 +1197,6 @@ impl Render for Welcome {
         }
         let (mode, note) = match &self.page {
             Page::Choose => (Mode::Welcome, "your keyboards".to_string()),
-            Page::Setup { .. } => (Mode::Setup, "build tools".to_string()),
             Page::Step(_) => (Mode::Setup, String::new()),
         };
         let status = h_flex()
@@ -1394,7 +1208,6 @@ impl Render for Welcome {
             .when(!note.is_empty(), |d| d.child(tui::segment(note, theme::TEXT_SOFT)));
         let page = match self.page.clone() {
             Page::Choose => self.render_choose(cx),
-            Page::Setup { keymap, update } => self.render_download(keymap, update, cx),
             Page::Step(step) => self.render_step(step, window, cx),
         };
         v_flex()
