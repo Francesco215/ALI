@@ -37,6 +37,20 @@ impl std::error::Error for LayoutError {}
 pub struct PhysicalLayout {
     pub name: String,
     pub keys: Vec<KeyGeometry>,
+    pub encoders: Vec<EncoderGeometry>,
+}
+
+/// A knob's centre, in key units. Its index is its sensor binding index.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct EncoderGeometry {
+    pub label: Option<String>,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl EncoderGeometry {
+    pub const RADIUS: f32 = 0.38;
 }
 
 /// One key's position, size and rotation, in key units (1u = one key).
@@ -214,6 +228,19 @@ fn parse_keys(layout: Value, what: &str) -> Result<Vec<KeyGeometry>, LayoutError
     Ok(raw.into_iter().map(RawKey::into_geometry).collect())
 }
 
+fn parse_layout(entry: Value, name: String, encoders: &[EncoderGeometry]) -> Result<PhysicalLayout, LayoutError> {
+    let encoders = entry.get("sensors").and_then(read_encoders).unwrap_or_else(|| encoders.to_vec());
+    let keys = parse_keys(layout_array(entry, &name)?, &name)?;
+    Ok(PhysicalLayout { name, keys, encoders })
+}
+
+fn read_encoders(value: &Value) -> Option<Vec<EncoderGeometry>> {
+    // Unknown sensor metadata belongs to the layout's producer. Ignore it
+    // without changing the order of the recognized encoder positions.
+    let encoders: Vec<EncoderGeometry> = serde_json::from_value(value.clone()).ok()?;
+    encoders.iter().all(|encoder| encoder.x.is_finite() && encoder.y.is_finite()).then_some(encoders)
+}
+
 fn layout_array(entry: Value, name: &str) -> Result<Value, LayoutError> {
     match entry {
         Value::Object(mut obj) => obj
@@ -238,6 +265,7 @@ impl PhysicalLayout {
         let json = json.strip_prefix('\u{feff}').unwrap_or(json);
         let value: Value = serde_json::from_str(json)
             .map_err(|e| LayoutError::new(format!("invalid JSON: {e}")))?;
+        let encoders = value.get("sensors").and_then(read_encoders).unwrap_or_default();
         match value {
             Value::Array(_) => single(value, layout_name),
             Value::Object(ref obj) if obj.contains_key("layouts") => {
@@ -259,11 +287,10 @@ impl PhysicalLayout {
                     None => 0,
                 };
                 let (name, entry) = layouts.0.into_iter().nth(index).expect("index in range");
-                let keys = parse_keys(layout_array(entry, &name)?, &name)?;
-                Ok(PhysicalLayout { name, keys })
+                parse_layout(entry, name, &encoders)
             }
             Value::Object(mut obj) => match obj.remove("layout") {
-                Some(layout) => single(layout, layout_name),
+                Some(layout) => single(layout, layout_name).map(|layout| PhysicalLayout { encoders, ..layout }),
                 None => Err(LayoutError::new(
                     "expected {\"layouts\": {...}}, {\"layout\": [...]} or a bare array of keys",
                 )),
@@ -287,6 +314,17 @@ impl PhysicalLayout {
     /// Topmost key containing the point (later keys win when they overlap), if any.
     pub fn hit_test(&self, p: (f32, f32)) -> Option<usize> {
         self.keys.iter().rposition(|k| k.contains(p))
+    }
+
+    pub fn drawing_bounds(&self) -> (f32, f32, f32, f32) {
+        let r = EncoderGeometry::RADIUS;
+        self.encoders.iter().fold(self.bounds(), |(a, b, c, d), knob| {
+            (a.min(knob.x - r), b.min(knob.y - r), c.max(knob.x + r), d.max(knob.y + r))
+        })
+    }
+
+    pub fn hit_encoder(&self, (x, y): (f32, f32)) -> Option<usize> {
+        self.encoders.iter().rposition(|knob| (x - knob.x).hypot(y - knob.y) <= EncoderGeometry::RADIUS)
     }
 
     /// Render the layout as a standalone SVG for visually checking the maths:
@@ -371,6 +409,8 @@ pub struct LayoutSet {
 struct RawSet {
     layouts: OrderedObject,
     #[serde(default)]
+    sensors: Value,
+    #[serde(default)]
     layout_aliases: std::collections::BTreeMap<String, String>,
 }
 
@@ -382,9 +422,9 @@ impl LayoutSet {
         let raw: RawSet = serde_json::from_str(json)
             .map_err(|e| LayoutError::new(format!("invalid layout file: {e}")))?;
         let mut layouts = Vec::new();
+        let encoders = read_encoders(&raw.sensors).unwrap_or_default();
         for (name, entry) in raw.layouts.0 {
-            let keys = parse_keys(layout_array(entry, &name)?, &name)?;
-            layouts.push(PhysicalLayout { name, keys });
+            layouts.push(parse_layout(entry, name, &encoders)?);
         }
         let aliases = raw.layout_aliases.into_iter().collect();
         Ok(LayoutSet { layouts, aliases })
@@ -462,7 +502,7 @@ impl PhysicalLayout {
     pub fn grid(count: usize, columns: usize) -> PhysicalLayout {
         let columns = columns.max(1);
         let keys = (0..count).map(|i| KeyGeometry::new((i % columns) as f32, (i / columns) as f32, 1.0, 1.0)).collect();
-        PhysicalLayout { name: "Generic grid".to_string(), keys }
+        PhysicalLayout { name: "Generic grid".to_string(), keys, encoders: Vec::new() }
     }
 }
 
@@ -474,7 +514,7 @@ fn single(layout: Value, layout_name: Option<&str>) -> Result<PhysicalLayout, La
     }
     let name = "layout".to_string();
     let keys = parse_keys(layout, &name)?;
-    Ok(PhysicalLayout { name, keys })
+    Ok(PhysicalLayout { name, keys, encoders: Vec::new() })
 }
 
 fn xml_escape(s: &str) -> String {
@@ -826,7 +866,7 @@ mod tests {
         assert_eq!(min_y, -0.015);
         // The bottom is the lowest rotated thumb corner, below the 3.36 key rows.
         assert!(max_y > 4.13 && max_y < 5.0, "max_y = {max_y}");
-        let empty = PhysicalLayout { name: String::new(), keys: vec![] };
+        let empty = PhysicalLayout { name: String::new(), keys: vec![], encoders: vec![] };
         assert_eq!(empty.bounds(), (0.0, 0.0, 0.0, 0.0));
     }
 

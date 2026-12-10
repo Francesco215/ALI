@@ -6,6 +6,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::setup_command;
+use crate::tui::screen_text;
 
 struct ActiveSetup(WeakEntity<Setup>);
 
@@ -26,7 +27,7 @@ pub(crate) fn open_setup(socket: Result<PathBuf, String>, window: &mut Window, c
     let view = cx.new(|_| Setup { command });
     cx.set_global(ActiveSetup(view.downgrade()));
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title("Assistant setup").child(view.clone())
+        dialog.title(screen_text("Assistant setup")).child(view.clone())
     });
 }
 

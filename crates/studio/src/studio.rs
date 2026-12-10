@@ -3,6 +3,7 @@
 //! edits the selected key and `:` types a command.
 
 mod assistant;
+mod configuration;
 mod editor;
 mod firmware_ui;
 mod key_editor;
@@ -30,6 +31,7 @@ use crate::keyboard::{KeyLabel, KeyboardTransform, neighbor};
 use crate::save::save_file;
 use crate::theme::{self, color};
 use crate::tui::{self, Mode};
+use configuration::ConfigurationEditor;
 use editor::Line;
 use key_editor::Editor;
 
@@ -135,6 +137,7 @@ pub struct Studio {
     capturing: bool,
     /// The key editor, when open.
     editor: Option<Editor>,
+    configuration: Option<ConfigurationEditor>,
     search: Entity<InputState>,
     /// The `:` or `/` line, when open.
     line: Option<Line>,
@@ -270,6 +273,7 @@ impl Studio {
             hovered: None,
             capturing: false,
             editor: None,
+            configuration: None,
             search,
             line: None,
             command,
@@ -300,7 +304,9 @@ impl Studio {
         self.layout = layout;
         self.selected = None;
         self.hovered = None;
-        self.editor = None;
+        if self.configuration.is_none() {
+            self.editor = None;
+        }
         cx.notify();
     }
 
@@ -311,6 +317,7 @@ impl Studio {
             self.focus_editor(window, cx);
         } else {
             self.editor = None;
+            self.configuration = None;
             self.line = None;
             self.capturing = false;
         }
@@ -354,6 +361,8 @@ impl Studio {
             window.focus(&self.focus, cx);
         } else if self.editor.is_some() {
             self.focus_key_editor(window, cx);
+        } else if let Some(editor) = &self.configuration {
+            editor.focus(window, cx);
         } else if self.line.is_some() {
             self.command.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -366,7 +375,7 @@ impl Studio {
             Mode::Flash
         } else if self.capturing {
             Mode::Capture
-        } else if self.editor.is_some() {
+        } else if self.editor.is_some() || self.configuration.is_some() {
             Mode::Edit
         } else {
             match self.line {
@@ -662,6 +671,9 @@ impl Studio {
     /// The window is about to close. With unsaved edits, ask what to do
     /// instead (once: a second close request while asking changes nothing).
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.finish_configuration_first(cx) {
+            return false;
+        }
         if self.closing || !self.dirty() {
             return true;
         }
@@ -702,8 +714,8 @@ impl Studio {
             };
             let on_close = view.clone();
             dialog
-                .title(title.clone())
-                .child(body)
+                .title(tui::screen_text(title.clone()))
+                .child(tui::screen_text(body))
                 .on_close(move |_, window, cx| {
                     on_close.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
                 })
@@ -770,6 +782,9 @@ impl Studio {
         // keys; while the keyboard chooser is shown, it does.
         if !self.active || window.has_active_dialog(cx) {
             return false;
+        }
+        if self.configuration.is_some() {
+            return self.configuration_keystroke(keystroke, window, cx);
         }
         let ctrl_only = m.control && !m.alt && !m.shift && !m.platform && !m.function;
         // The update screen is up: it takes the keys (closing the window
@@ -892,9 +907,13 @@ impl Studio {
     }
 
     fn key_at(&self, position: Point<Pixels>) -> Option<usize> {
+        self.layout.hit_test(self.layout_position(position)?)
+    }
+
+    fn layout_position(&self, position: Point<Pixels>) -> Option<(f32, f32)> {
         let bounds = self.canvas_bounds.get()?;
-        let t = KeyboardTransform::fit(bounds, self.layout.bounds());
-        self.layout.hit_test(t.to_units((position.x.as_f32(), position.y.as_f32())))
+        let t = KeyboardTransform::fit(bounds, self.layout.drawing_bounds());
+        Some(t.to_units((position.x.as_f32(), position.y.as_f32())))
     }
 
     fn labels(&self) -> Vec<KeyLabel> {
@@ -965,6 +984,7 @@ impl Render for Studio {
         let left = self.render_left(text, cx);
         let keymap = self.render_keymap_pane(window, cx);
         let history = self.history_open.then(|| self.render_history(cx));
+        let configuration = self.render_configuration(window, cx);
         let completions = self.render_completions(cx);
         let hints = self.render_hint_bar(text, cx);
         let update = self.render_update_screen(cx);
@@ -992,6 +1012,7 @@ impl Render for Studio {
                     .child(v_flex().flex_1().min_w_0().h_full().child(keymap))
                     .children(history)
                     .children(completions)
+                    .children(configuration)
                     .children(update),
             )
             .child(hints)

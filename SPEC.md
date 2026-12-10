@@ -96,7 +96,7 @@ impl Keymap {
     pub fn add_layer(&mut self, display_name: &str) -> Result<(), KeymapError>;
     /// Change (or add) one `display-name` line.
     pub fn rename_layer(&mut self, layer: usize, display_name: &str) -> Result<(), KeymapError>;
-    /// Read-only: `zmk,combos` children, macro names and locally defined actions.
+    /// Summaries of combos, macro names and locally defined actions.
     pub fn combos(&self) -> &[Combo];
     pub fn macros(&self) -> &[String];
     pub fn local_behaviors(&self) -> &[(String, usize)];
@@ -121,11 +121,19 @@ Rules:
 - Unsupported input (bindings that use preprocessor macros, a missing keymap
   node, etc.) returns a `KeymapError` with a clear message, never a panic.
 - `Keymap::parse(s).source() == s` always (round trip is the identity).
+- The configuration forms use the same source and undo history. They edit named
+  declarations and individual properties or list entries using their byte ranges.
+  New definitions extend an existing section or insert a new section. A form
+  is applied as one edit and only after the resulting keymap has parsed.
 
 ## `zmk_core::layout`
 
 ```rust
-pub struct PhysicalLayout { pub name: String, pub keys: Vec<KeyGeometry> }
+pub struct PhysicalLayout {
+    pub name: String,
+    pub keys: Vec<KeyGeometry>,
+    pub encoders: Vec<EncoderGeometry>,
+}
 
 pub struct KeyGeometry {
     pub label: Option<String>,
@@ -301,9 +309,8 @@ as physical keycaps.
   an unsaved marker when needed, and **History**, **Save** and green
   **Update Keyboard** actions. The sidebar highlights the active layer.
   Click a layer or press `0`–`9` to switch, and use **+ add a layer** to
-  add one. Read-only **Combos** and **Macros**
-  panes sit beneath Layers and appear only when they have entries. Combos
-  show the keys and what they trigger, and Macros list their names.
+  add one. **Combos**, **Macros**, **Layer rules** and **Hold-taps** sit beneath
+  Layers. Click a row to edit it or use the Add button.
   The editor uses square pane borders and scales its labels with window
   width. The keyboard fills the main pane and stays in place on selection.
   Right-click a key to see what it does, review its binding and parameters,
@@ -343,18 +350,61 @@ as physical keycaps.
   panel. The slot is shown only when the Bluetooth command takes one.
   Tab and Shift+Tab move between fields. Esc closes the search first,
   then cancels the draft. Selecting another key or layer discards the draft.
-  Local custom actions can be assigned by name. **Edit binding text** in the
+  Local custom actions can be assigned by name. The row can show the arguments
+  of macros and custom hold-taps from their definitions. **Edit binding text** in the
   action search accepts raw bindings, and a whole binding such as
   `&mo 2` can also be typed directly in the key search.
 - **Command line** (`commands.rs`), with completions above it: `:w`, `:wq`,
   `:q`, `:flash`, `:manual` (open the folder with the built firmware),
   `:layer <name|n>`, `:layer new <name>`, `:layer rename <name>`,
-  `:bind <binding>`, `:undo`, `:history`, `:open`, `:assistant`, `:doctor`,
+  `:bind <binding>`, `:combo`, `:macro`, `:layer-rule`, `:hold-tap`, `:knob`,
+  `:undo`, `:history`, `:open`, `:assistant`, `:doctor`,
   `:tour`, `:setup`, `:help`.
 - **Find** (`/`): jumps to the best match on this layer, else another; ↑ ↓
   go through the matches, Esc goes back.
 - **Undo**: Ctrl+Z or `u` restores the previous source. Adding or renaming a
-  layer is one undo step.
+  layer or applying a configuration form is one undo step.
+
+### Combos, macros, layer rules, hold-taps and knobs
+
+- **Combos**: pick two or more positions on a copy of the base layer drawing,
+  or enter their numbers. Use the binding picker for the action. Set the time
+  within which the keys must be pressed, restrict the combo to specific layers,
+  or have it release after all its keys lift.
+- **Macros**: add, replace, move and remove steps with the binding picker. Set
+  the initial delay and tap duration. The picker offers macro controls for
+  pressing, tapping, releasing, waiting for release, changing timings and
+  forwarding arguments into the next action. Use the **macro argument** result
+  as the value to be filled in at runtime. ALI updates the declaration for zero,
+  one or two arguments and checks for assignments in this file before changing
+  its argument count. Named macros appear in the binding picker, which can infer
+  argument types from the actions they are forwarded to.
+- **Layer rules**: choose the layers that must all be active, then choose the
+  layer that turns on. The layer buttons use IDs common to builds with and
+  without ZMK Studio. Rules that reference ambiguous IDs can be edited in the
+  source file.
+- **Hold-taps**: pick the behavior on hold and on tap, choose how another key
+  affects that decision, and set the tapping term, quick-tap time or prior idle
+  time. Use the drawing to select positions for home-row mods. Assign the named
+  hold-tap from the binding picker and choose its two arguments.
+- **Knobs**: select a knob near the keyboard and set its clockwise and
+  counterclockwise actions for the current layer. Optional layout metadata
+  `"sensors": [{"label":"Left knob", "x":2, "y":3}]` gives knob centers in key
+  units in sensor binding order. It may appear on a layout or at the top level
+  of an `info.json`. Knobs with known bindings or sensor declarations are also
+  listed as buttons below the drawing. `:knob` opens the first knob when its
+  hardware is defined in another file. `:knob 2` opens the second. Assign knobs
+  in order on each layer. Clearing the last assignment lets that knob fall
+  through to a lower active layer. Shared rotation definitions retain their
+  settings when an assignment changes on one layer.
+
+The forms reuse the key editor's action search. **Use action** returns to the
+form, and **Apply** (Ctrl+Enter) keeps the change in the editor. Save (Ctrl+S) writes it to
+the keymap. Escape closes the picker or cancels the form. These forms work with
+explicit definitions in the open file. Definitions assembled by the C
+preprocessor or brought in through includes can be changed in their source
+files. ALI leaves unsupported properties and their comments in place when
+you edit other settings.
 
 ### Firmware: build and update the keyboard locally
 
@@ -496,17 +546,37 @@ current ALI executable (the outer AppImage when installed) and the editor socket
 
 The assistant starts `zmk-keymap-studio --mcp <socket>` as its stdio server. The
 server forwards tool calls to the running editor over a socket in a private
-directory. One ALI instance owns that connection at a time. The tools work on
-the keyboard currently open in ALI:
+directory. One ALI instance owns that connection at a time.
 
 - `read_keymap` returns the physical layout, layers, bindings, and revision,
-  including any unsaved edits. Layer and key indices start at zero.
+  including any unsaved applied edits. It also returns editable settings
+  definitions and each layer's knob assignments. Layer and key indices start at zero.
 - `preview_keymap_changes` validates a batch of binding edits against that
   revision and returns the previous and proposed bindings.
 - `apply_keymap_changes` puts a validated batch into the editor as a single
   undoable edit. The revision prevents a stale request from applying after the
   keyboard or keymap changes. The user reviews the edit and saves it through the
   usual editor path, which preserves formatting and handles external changes.
+
+For guidance and interaction, `read_app_state` reports the welcome or editor
+screen, current controls and text, keyboard positions, open drafts, search
+results, dialogs, activity messages, history and firmware progress. It works
+with the app as launched normally. The assistant can read it to give the user
+one instruction at a time or operate the controls on request.
+
+`interact_with_app` presses a key or shortcut, types into the focused field,
+clicks, hovers, scrolls, or drags inside ALI. A target can be a control number
+from the current screen or a point in window-relative logical pixels. Read the
+screen again after an interaction and use its new revision. If another action
+has changed the screen, a request with the old revision is rejected.
+The same handlers run as when the user clicks or types. Edits use ALI's
+validation and undo. Save, switching keymaps, restoring history, and updating
+firmware follow the usual dialogs and status messages.
+
+`choose_local_path` supplies an absolute path to the keyboard chooser or
+layout gallery in place of the system file picker. System prompts and physical
+steps, such as connecting a keyboard or pressing its reset button, remain
+visible to the user. The assistant can guide the user from ALI's current status.
 
 Direct edits made on disk are picked up by the existing file watcher. If the
 editor has unsaved changes or the new file cannot be parsed, a banner asks the

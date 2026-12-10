@@ -283,6 +283,18 @@ impl Studio {
                     self.status = format!("Layer {layer} is now {}", self.layer_name());
                 }
             }
+            Command::Configure(kind, name) if name.is_empty() => self.edit_definition(kind, None, window, cx),
+            Command::Configure(kind, name) => {
+                let id = self.keymap.definitions().iter()
+                    .find(|d| d.kind() == kind && d.name() == name.replace(' ', "_"))
+                    .and_then(|d| d.id());
+                if let Some(id) = id {
+                    self.edit_definition(kind, Some(id), window, cx);
+                } else {
+                    self.say(format!("No {} named {name}", super::configuration::definition_title(kind).to_lowercase()), cx);
+                }
+            }
+            Command::Knob(index) => self.edit_knob(index, window, cx),
             Command::Bind(text) => match Binding::parse(&text) {
                 Ok(binding) => {
                     self.assign(&binding, cx);
@@ -349,7 +361,7 @@ impl Studio {
         window.open_dialog(cx, move |dialog, _, _| {
             let view = view.clone();
             dialog
-                .title(":doctor")
+                .title(tui::screen_text(":doctor"))
                 .w(px(640.))
                 .on_close(move |_, window, cx| {
                     view.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
@@ -358,8 +370,8 @@ impl Studio {
                     h_flex()
                         .gap(px(10.))
                         .text_sm()
-                        .child(div().w(px(100.)).flex_none().text_color(color(theme::TEXT_DIM)).child(*label))
-                        .child(div().flex_1().min_w_0().child(value.clone()))
+                        .child(div().w(px(100.)).flex_none().text_color(color(theme::TEXT_DIM)).child(tui::screen_text(*label)))
+                        .child(div().flex_1().min_w_0().child(tui::screen_text(value.clone())))
                 })))
         });
     }
@@ -394,11 +406,11 @@ impl Studio {
                 h_flex()
                     .gap(px(10.))
                     .text_xs()
-                    .child(div().w(px(170.)).flex_none().text_color(color(theme::BLUE)).child(key))
-                    .child(div().flex_1().min_w_0().child(about))
+                    .child(div().w(px(170.)).flex_none().text_color(color(theme::BLUE)).child(tui::screen_text(key)))
+                    .child(div().flex_1().min_w_0().child(tui::screen_text(about)))
             };
             dialog
-                .title("Keys and commands")
+                .title(tui::screen_text("Keys and commands"))
                 .w(px(840.))
                 .on_close(move |_, window, cx| {
                     view.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
@@ -460,6 +472,10 @@ impl Studio {
             let current = i == *highlighted;
             h_flex()
                 .id(("completion", i))
+                .role(Role::Button)
+                .aria_label(completion.shown.clone())
+                .aria_selected(current)
+                .test_support()
                 .w_full()
                 .gap_4()
                 .px(px(14.))
@@ -548,6 +564,9 @@ impl Studio {
         }
         if self.editor.is_some() {
             return self.render_key_editor_hints(bar);
+        }
+        if self.configuration.is_some() {
+            return bar.child(tui::hint("ctrl-enter", "apply")).child(tui::hint("esc", "cancel")).into_any_element();
         }
         let size = text * 0.91;
         let hint = |id, key, label| tui::hint_button(id, key, label).px_0().gap(size * 0.6).text_size(size);

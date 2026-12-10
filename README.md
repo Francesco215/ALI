@@ -76,6 +76,11 @@ these shortcuts cover the usual moves.
 | Build and update a connected keyboard | `:flash` |
 | Show the commands | `?` |
 
+Use the sidebar to edit combos, macros, conditional layer rules, and custom
+hold-taps. Open a knob from the keyboard drawing or type `:knob` to change what
+turning it does on the current layer. **Apply** stages a change for undo and
+**Save** writes it into the keymap.
+
 **From source to keyboard.** ALI finds local ZMK config repositories or helps you
 clone one from GitHub. In a supported config, saving can commit the keymap to
 local Git history and build firmware in the background. The first build needs
@@ -91,7 +96,9 @@ it requests the board name from QMK and caches the result. Editing works offline
 **Use your own assistant.** Press `Ctrl+Shift+A` or type `:assistant` to copy
 ALI’s MCP setup command. Paste it into your assistant, or prefix it with your
 assistant’s CLI name if it supports `mcp add`. Keep ALI open while using the tools.
-Review and save the proposed edits in ALI.
+Your assistant can see your current screen, talk you through the next step, or
+operate ALI for you. It can edit keys, layers, combos, macros, layer rules,
+hold-taps and knobs, open keymaps, save, and use **Update Keyboard**. [Assistant tools](SPEC.md#assistant-connections)
 
 ALI is written in Rust with GPUI Kit. [Design and implementation](SPEC.md)
 

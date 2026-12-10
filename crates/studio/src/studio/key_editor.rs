@@ -5,10 +5,11 @@ use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use zmk_core::behaviors;
-use zmk_core::keymap::Binding;
+use zmk_core::keymap::{Binding, Keymap};
 
+use super::configuration::ActionSlot;
 use super::Studio;
-use crate::finder::{self, Choice, ParamKind, Pick};
+use crate::finder::{self, Choice, NamedFields, ParamKind, Pick};
 use crate::theme::{self, color};
 use crate::tui;
 
@@ -28,24 +29,55 @@ struct Picker {
 }
 
 pub(super) struct Editor {
+    slot: Option<ActionSlot>,
     layer_node: String,
     original: Binding,
     draft: Binding,
+    named: Option<NamedFields>,
     field: Field,
     picker: Option<Picker>,
     error: Option<String>,
 }
 
 impl Editor {
+    fn kinds(&self) -> Option<Vec<ParamKind>> {
+        if matches!(self.slot, Some(ActionSlot::HoldTap(_))) {
+            return Some(Vec::new());
+        }
+        if let Some(behavior) = finder::editable_behavior(&self.draft) {
+            return Some(finder::params(behavior, &self.draft.params));
+        }
+        self.named.as_ref().filter(|fields| self.draft.params.len() <= fields.kinds.len()).map(|fields| fields.kinds.clone())
+    }
+
+    fn set_draft(&mut self, draft: Binding, keymap: &Keymap) {
+        self.named = finder::named_fields(keymap, &draft.behavior);
+        self.draft = draft;
+    }
+
+    fn set_value(&mut self, index: usize, value: String) {
+        if finder::editable_behavior(&self.draft).is_some() {
+            finder::set_parameter(&mut self.draft, index, value);
+        } else if let Some(kinds) = self.kinds() {
+            self.draft.params.resize(kinds.len(), String::new());
+            if let Some(parameter) = self.draft.params.get_mut(index) {
+                *parameter = value;
+            }
+        }
+    }
+
     fn fields(&self) -> Vec<Field> {
         let mut fields = vec![Field::Action];
-        match finder::editable_behavior(&self.draft) {
-            Some(behavior) if self.field != Field::Source => {
-                let kinds = finder::params(behavior, &self.draft.params);
+        match self.kinds() {
+            Some(kinds) if self.field != Field::Source => {
                 let mut indices: Vec<_> = (0..kinds.len()).collect();
                 // In a hold-tap the file puts Hold first, but Tap is the
                 // value most people edit. Keep Tab order and row order alike.
-                indices.sort_by_key(|&index| kinds[index] != ParamKind::Key);
+                if self.named.as_ref().is_some_and(|fields| fields.hold_tap) {
+                    indices.reverse();
+                } else {
+                    indices.sort_by_key(|&index| kinds[index] != ParamKind::Key);
+                }
                 fields.extend(indices.into_iter().map(Field::Parameter));
             }
             _ => fields.push(Field::Source),
@@ -74,8 +106,7 @@ impl Editor {
 
     fn is_key_field(&self, field: Field) -> bool {
         let Field::Parameter(index) = field else { return false };
-        finder::editable_behavior(&self.draft)
-            .is_some_and(|behavior| finder::params(behavior, &self.draft.params).get(index) == Some(&ParamKind::Key))
+        self.kinds().is_some_and(|kinds| kinds.get(index) == Some(&ParamKind::Key))
     }
 
     fn takes_text(&self, field: Field) -> bool {
@@ -87,9 +118,15 @@ impl Editor {
             Field::Action => "Change action".into(),
             Field::Parameter(index) => finder::editable_behavior(&self.draft)
                 .map(|behavior| finder::field_name(behavior, &self.draft.params, index))
-                .unwrap_or_else(|| "value".into()),
+                .unwrap_or_else(|| {
+                    if self.named.as_ref().is_some_and(|fields| fields.hold_tap) {
+                        if index == 0 { "hold".into() } else { "tap".into() }
+                    } else {
+                        format!("argument {}", index + 1)
+                    }
+                }),
             Field::Source => "Binding text".into(),
-            Field::Apply => "Apply & next".into(),
+            Field::Apply => if self.slot.is_some() { "Use action" } else { "Apply & next" }.into(),
         }
     }
 
@@ -107,6 +144,20 @@ impl Editor {
 }
 
 impl Studio {
+    pub(super) fn key_draft_context(&self, cx: &App) -> Option<serde_json::Value> {
+        use serde_json::json;
+        let editor = self.editor.as_ref()?;
+        let fields = editor.fields().into_iter().map(|field| json!({
+            "label": editor.label(field), "value": editor.value(field), "selected": editor.field == field,
+        })).collect::<Vec<_>>();
+        Some(json!({
+            "binding": editor.draft.to_source(), "fields": fields,
+            "settings_action": editor.slot.map(ActionSlot::title),
+            "search_open": editor.picker.is_some(),
+            "text": self.search.read(cx).value().as_ref(),
+        }))
+    }
+
     pub(super) fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.line = None;
         if self.selected.is_none() && self.key_count() > 0 {
@@ -119,8 +170,10 @@ impl Studio {
         };
         self.capturing = false;
         let editor = Editor {
+            slot: None,
             layer_node: self.keymap.layers()[self.layer].node_name.clone(),
             original: binding.clone(),
+            named: finder::named_fields(&self.keymap, &binding.behavior),
             draft: binding,
             field: Field::Action,
             picker: None,
@@ -131,9 +184,29 @@ impl Studio {
         self.focus_editor_field(field, false, window, cx);
     }
 
+    pub(super) fn open_action_picker(&mut self, slot: ActionSlot, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = &self.configuration else { return };
+        let binding = form.action(slot).cloned().unwrap_or(Binding {
+            behavior: String::new(), params: Vec::new(), span: 0..0,
+        });
+        self.editor = Some(Editor {
+            slot: Some(slot),
+            layer_node: String::new(),
+            original: binding.clone(),
+            named: finder::named_fields(&self.keymap, &binding.behavior),
+            draft: binding,
+            field: Field::Action,
+            picker: None,
+            error: None,
+        });
+        self.focus_editor_field(Field::Action, true, window, cx);
+    }
+
     pub(super) fn focus_key_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor.as_ref().is_some_and(Editor::input_open) {
             self.search.update(cx, |input, cx| input.focus(window, cx));
+        } else if let Some(form) = &self.configuration {
+            form.focus(window, cx);
         } else {
             window.focus(&self.focus, cx);
         }
@@ -161,14 +234,19 @@ impl Studio {
             });
             self.refresh_editor_picker("", cx);
         } else {
-            window.focus(&self.focus, cx);
+            self.focus_key_editor(window, cx);
         }
         cx.notify();
     }
 
     fn refresh_editor_picker(&mut self, query: &str, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
-        let choices = match editor.field {
+        let mut choices = match editor.field {
+            Field::Action if editor.slot.is_some() => finder::definition_choices(
+                query, &self.keymap, &self.catalog, &editor.draft,
+                matches!(editor.slot, Some(ActionSlot::HoldTap(_))),
+                matches!(editor.slot, Some(ActionSlot::Macro(_))),
+            ),
             Field::Action => finder::action_choices(query, &self.keymap, &editor.draft),
             field if editor.is_key_field(field) => {
                 if query.trim().is_empty() {
@@ -179,9 +257,23 @@ impl Studio {
             }
             Field::Parameter(index) => finder::editable_behavior(&editor.draft)
                 .map(|spec| finder::parameter_choices(spec, &editor.draft.params, index, &self.layer_names(), query))
+                .or_else(|| {
+                    let kind = *editor.named.as_ref()?.kinds.get(index)?;
+                    let current = editor.draft.params.get(index).map(|p| (p.as_str(), p.clone()));
+                    Some(finder::choices_for_kind(kind, None, current, &self.layer_names(), query))
+                })
                 .unwrap_or_default(),
             _ => return,
         };
+        let word = query.trim().to_ascii_lowercase();
+        if matches!(editor.slot, Some(ActionSlot::Macro(_))) && matches!(editor.field, Field::Parameter(_))
+            && !word.is_empty() && ("macro argument".contains(&word) || "macro_placeholder".contains(&word))
+        {
+            choices.insert(0, Choice {
+                name: "Macro argument".into(), about: "Use the forwarded value".into(),
+                pick: Pick::Value("MACRO_PLACEHOLDER".into()),
+            });
+        }
         let editor = self.editor.as_mut().unwrap();
         let scroll = editor.picker.take().map(|picker| picker.scroll).unwrap_or_default();
         scroll.scroll_to_item(0);
@@ -217,7 +309,8 @@ impl Studio {
         let query = query.trim();
         match editor.field {
             Field::Source if query != editor.draft.to_source() => {
-                editor.draft = Binding::parse(query).map_err(|error| error.message)?;
+                let draft = Binding::parse(query).map_err(|error| error.message)?;
+                editor.set_draft(draft, &self.keymap);
             }
             Field::Parameter(index) if editor.is_key_field(editor.field) => {
                 let picker = editor.picker.as_ref();
@@ -226,8 +319,8 @@ impl Studio {
                 }
                 let choice = picker.and_then(|picker| picker.choices.get(picker.highlighted));
                 match choice.map(|choice| &choice.pick) {
-                    Some(Pick::Value(value)) => finder::set_parameter(&mut editor.draft, index, value.clone()),
-                    Some(Pick::Bind(binding)) => editor.draft = binding.clone(),
+                    Some(Pick::Value(value)) => editor.set_value(index, value.clone()),
+                    Some(Pick::Bind(binding)) => editor.set_draft(binding.clone(), &self.keymap),
                     _ if query.is_empty() => return Err(format!("Choose a {}", editor.label(editor.field))),
                     _ => return Err(format!("No key matches {query:?}")),
                 }
@@ -254,8 +347,8 @@ impl Studio {
 
     fn commit_editor(&mut self, explicit: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
-        if self.keymap.layers().get(self.layer).is_none_or(|layer| layer.node_name != editor.layer_node)
-            || !self.current_binding().is_some_and(|binding| binding.same_value(&editor.original))
+        if editor.slot.is_none() && (self.keymap.layers().get(self.layer).is_none_or(|layer| layer.node_name != editor.layer_node)
+            || !self.current_binding().is_some_and(|binding| binding.same_value(&editor.original)))
         {
             self.editor_error("This key changed. Select it again to edit the new value.".into(), cx);
             return;
@@ -266,9 +359,9 @@ impl Studio {
             // nothing to apply on the next key until the user edits it.
             return;
         }
-        if !unchanged {
-            if let Some(behavior) = finder::editable_behavior(&editor.draft) {
-                let missing = (0..finder::params(behavior, &editor.draft.params).len())
+        if !unchanged || editor.slot.is_some() {
+            if let Some(kinds) = editor.kinds() {
+                let missing = (0..kinds.len())
                     .find(|&index| editor.draft.params.get(index).is_none_or(String::is_empty));
                 if let Some(index) = missing {
                     let field = Field::Parameter(index);
@@ -278,14 +371,19 @@ impl Studio {
                     return;
                 }
             }
-            let binding = match Binding::parse(&editor.draft.to_source()) {
+            let parsed = if matches!(editor.slot, Some(ActionSlot::HoldTap(_))) && editor.draft.params.is_empty() {
+                Ok(editor.draft.clone())
+            } else {
+                Binding::parse(&editor.draft.to_source())
+            };
+            let binding = match parsed {
                 Ok(binding) => binding,
                 Err(error) => {
                     self.editor_error(error.message, cx);
                     return;
                 }
             };
-            if binding.params.is_empty()
+            if !matches!(editor.slot, Some(ActionSlot::HoldTap(_))) && binding.params.is_empty()
                 && self
                     .keymap
                     .local_behaviors()
@@ -293,6 +391,12 @@ impl Studio {
                     .any(|(label, count)| *count > 0 && binding.behavior.strip_prefix('&') == Some(label))
             {
                 self.editor_error("Add the action's values in the binding text".into(), cx);
+                return;
+            }
+            if let Some(slot) = editor.slot {
+                self.configure_action(slot, binding, cx);
+                self.editor = None;
+                self.focus_editor(window, cx);
                 return;
             }
             if !self.assign(&binding, cx) {
@@ -310,11 +414,12 @@ impl Studio {
         let Some(editor) = &mut self.editor else { return };
         match pick {
             Pick::Bind(binding) => {
-                editor.draft = binding;
+                editor.set_draft(binding, &self.keymap);
                 self.commit_editor(true, window, cx);
             }
             Pick::Behavior(behavior) => {
-                editor.draft = finder::change_action(&editor.draft, behavior);
+                let draft = finder::change_action(&editor.draft, behavior);
+                editor.set_draft(draft, &self.keymap);
                 let needed = editor.next_required_field();
                 let field = if needed == Field::Apply && editor.primary_field() != Field::Action {
                     editor.primary_field()
@@ -325,14 +430,23 @@ impl Studio {
             }
             Pick::Named(code) => {
                 if editor.draft.behavior != code {
-                    editor.draft = Binding { behavior: code, params: Vec::new(), span: 0..0 };
+                    editor.set_draft(Binding { behavior: code, params: Vec::new(), span: 0..0 }, &self.keymap);
                 }
-                self.focus_editor_field(Field::Source, false, window, cx);
+                if editor.named.is_some() {
+                    let field = editor.next_required_field();
+                    if field == Field::Apply && editor.slot.is_some() {
+                        self.commit_editor(true, window, cx);
+                    } else {
+                        self.focus_editor_field(field, true, window, cx);
+                    }
+                } else {
+                    self.focus_editor_field(Field::Source, false, window, cx);
+                }
             }
             Pick::Value(value) => {
                 let Field::Parameter(index) = editor.field else { return };
                 let is_key = editor.is_key_field(editor.field);
-                finder::set_parameter(&mut editor.draft, index, value);
+                editor.set_value(index, value);
                 if is_key {
                     self.commit_editor(true, window, cx);
                 } else {
@@ -347,8 +461,8 @@ impl Studio {
     fn editor_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
         if editor.takes_text(editor.field) || editor.field == Field::Apply {
-            let explicit = editor.is_key_field(editor.field)
-                && editor.picker.as_ref().is_some_and(|picker| !picker.choices.is_empty());
+            let explicit = editor.slot.is_some()
+                || editor.is_key_field(editor.field) && editor.picker.as_ref().is_some_and(|picker| !picker.choices.is_empty());
             self.apply_editor(explicit, window, cx);
         } else if let Some(picker) = &editor.picker {
             if !picker.moved && self.search.read(cx).value().trim().is_empty() {
@@ -397,7 +511,7 @@ impl Studio {
         let m = keystroke.modifiers;
         let key = keystroke.key.as_str();
         let in_search = self.search.read(cx).focus_handle(cx).contains_focused(window, cx);
-        if !in_search && !self.focus.is_focused(window) {
+        if !in_search && !self.focus.is_focused(window) && !self.configuration.as_ref().is_some_and(|form| form.is_focused(window)) {
             return false;
         }
         if m.alt && !m.control && !m.shift && !m.platform && !m.function && key == "a" {
@@ -439,13 +553,17 @@ impl Studio {
         Some((query, choices, highlighted))
     }
 
+    pub(super) fn action_editor_title(&self) -> Option<&'static str> {
+        self.editor.as_ref()?.slot.map(ActionSlot::title)
+    }
+
     pub(super) fn render_key_editor_hints(&self, bar: Div) -> AnyElement {
         let editor = self.editor.as_ref().unwrap();
         let picking = editor.picker.is_some() && !editor.takes_text(editor.field);
         let enter = if picking || !editor.takes_text(editor.field) && editor.field != Field::Apply {
             "choose"
         } else {
-            "apply & next"
+            if editor.slot.is_some() { "use action" } else { "apply & next" }
         };
         bar.child(tui::hint("alt+a", "action"))
             .child(tui::hint("tab", "fields"))
@@ -494,13 +612,13 @@ impl Studio {
                                 .compact()
                                 .h(control_height)
                                 .tab_stop(false)
-                                .accessibility_label("Apply and move to the next key")
+                                .accessibility_label(if editor.slot.is_some() { "Use action" } else { "Apply and move to the next key" })
                                 .child(
                                     div()
                                         .text_size(text * 0.9)
                                         .text_color(color(theme::GREEN))
                                         .when(focused, |d| d.underline())
-                                        .child("Apply & next ↵"),
+                                        .child(if editor.slot.is_some() { "Use action ↵" } else { "Apply & next ↵" }),
                                 )
                                 .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                                     if event.click_count() == 1 {
@@ -515,7 +633,7 @@ impl Studio {
                         .map_or_else(|| editor.draft.behavior.clone(), |spec| finder::action_name(spec).into()),
                     Field::Parameter(index) => finder::editable_behavior(&editor.draft)
                         .map(|spec| finder::display_value(spec, &editor.draft.params, index, &layers))
-                        .unwrap_or_default(),
+                        .unwrap_or_else(|| editor.value(field)),
                     _ => editor.value(field),
                 };
                 let id = match field {

@@ -11,7 +11,7 @@ path = "src/main.rs"
 [dependencies]
 zmk-core = { path = "../zmk-core" }
 zmk-firmware = { path = "../zmk-firmware" }
-gpui-kit = "0.12"
+gpui-kit = { version = "0.12", features = ["test-support"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "3"
