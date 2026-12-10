@@ -231,12 +231,11 @@ impl Shell {
                 return;
             }
             let handled = weak.update(cx, |this, cx| {
-                // While a key press is being assigned, it is that key.
-                let capturing = matches!(&this.screen, Some(Screen::Studio(s)) if s.read(cx).capturing());
-                if !capturing {
-                    this.open_assistant(window, cx);
+                if matches!(&this.screen, Some(Screen::Studio(s)) if s.read(cx).reserves_keyboard(window, cx)) {
+                    return false;
                 }
-                !capturing
+                this.open_assistant(window, cx);
+                true
             });
             if handled.unwrap_or(false) {
                 cx.stop_propagation();

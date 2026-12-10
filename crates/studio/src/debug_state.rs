@@ -16,7 +16,7 @@ pub struct UiSnapshot {
     pub layer: usize,
     pub selected: Option<usize>,
     pub focus: Option<&'static str>,
-    /// "normal", "edit", "command", "find", "press a key" or "flash".
+    /// The lowercased mode label shown in the title bar.
     pub mode: String,
     pub capturing: bool,
     pub query: String,

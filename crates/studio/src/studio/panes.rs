@@ -3,6 +3,7 @@
 
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::input::Textarea;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,10 +16,10 @@ use crate::finder;
 use crate::firmware::Side;
 use crate::keyboard::{KeyLabel, KeyboardPaint, paint_keyboard};
 use crate::theme::{self, color};
-use crate::tui::{self, editor_pane};
+use crate::tui::{self, Mode, editor_pane};
 
 impl Studio {
-    pub(super) fn render_status_line(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_status_line(&self, mode: Mode, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         let file = if self.keyboard_name == self.file_name {
             self.file_name.clone()
@@ -34,7 +35,7 @@ impl Studio {
             .items_center()
             .border_b_2()
             .border_color(color(theme::SURFACE))
-            .child(tui::mode_badge(self.mode()))
+            .child(tui::mode_badge(mode))
             .child(
                 h_flex()
                     .id("keyboard-name")
@@ -275,7 +276,7 @@ impl Studio {
             layer: self.layer,
             selected: self.selected,
             focus: self.focus_name(window, cx),
-            mode: self.mode().label().to_lowercase(),
+            mode: self.mode(window, cx).label().to_lowercase(),
             capturing: self.capturing,
             query,
             results,
@@ -402,6 +403,19 @@ impl Studio {
             });
         editor_pane("Keymap", theme::BLUE, body)
             .flex_1().min_h(px(120.)).w_full().into_any_element()
+    }
+
+    pub(super) fn render_test_pane(&self, mode: Mode) -> Div {
+        let accent = if mode == Mode::Test { mode.color() } else { theme::TEXT_SOFT };
+        let input = Textarea::new(&self.typing_test)
+            .accessibility_id("typing-test")
+            .aria_label("Keyboard typing test")
+            .disabled(self.configuration.is_some() || matches!(mode, Mode::Capture | Mode::Flash))
+            .appearance(false)
+            .w_full()
+            .h(rems(4.25))
+            .p_2();
+        tui::pane("Test", accent, input).flex_none()
     }
 
     fn open_binding_details(&self, window: &mut Window, cx: &mut Context<Self>) {

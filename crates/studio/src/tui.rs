@@ -41,6 +41,7 @@ pub const STATUS_HEIGHT: Rems = rems(2.25);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Normal,
+    Test,
     Edit,
     Command,
     Find,
@@ -55,6 +56,7 @@ impl Mode {
     pub fn label(self) -> &'static str {
         match self {
             Mode::Normal => "NORMAL",
+            Mode::Test => "TEST",
             Mode::Edit => "EDIT",
             Mode::Command => "COMMAND",
             Mode::Find => "FIND",
@@ -71,7 +73,7 @@ impl Mode {
             Mode::Edit => theme::GREEN,
             Mode::Command | Mode::Capture => theme::AMBER,
             Mode::Flash => theme::PURPLE,
-            Mode::Find | Mode::Setup | Mode::Welcome => theme::CYAN,
+            Mode::Test | Mode::Find | Mode::Setup | Mode::Welcome => theme::CYAN,
         }
     }
 }
