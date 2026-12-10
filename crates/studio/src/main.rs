@@ -1,4 +1,4 @@
-//! `zmk-keymap-studio [<file.keymap>] [--layout <info.json>] [--layout-name <name>] [--debug-state <file.json>]`
+//! `ali [<file.keymap>] [--layout <info.json>] [--layout-name <name>] [--debug-state <file.json>]`
 //!
 //! Without a keymap it reopens the last one; on a first run it sets up step
 //! by step.
@@ -31,8 +31,9 @@ use gpui_kit::*;
 use crate::settings::Settings;
 use crate::shell::{Launch, Shell, Start};
 
+const APP_NAME: &str = "ALI";
 const USAGE: &str =
-    "usage: zmk-keymap-studio [<file.keymap>] [--layout <info.json>] [--layout-name <name>] [--debug-state <file.json>]";
+    "usage: ali [<file.keymap>] [--layout <info.json>] [--layout-name <name>] [--debug-state <file.json>]";
 
 // The icons the app uses beyond gpui-kit's default set.
 gpui_kit::assets::icon_assets!(ExtraIcons, [Keyboard, Usb, Cable, Download, CircleCheckBig, RotateCw, PlugZap, CloudDownload, Laptop, ArrowDownToLine]);
@@ -91,7 +92,7 @@ fn main() -> ExitCode {
     let mut command = std::env::args_os().skip(1);
     if command.next().as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
         let Some(socket) = command.next().filter(|_| command.next().is_none()) else {
-            eprintln!("usage: zmk-keymap-studio --mcp <socket>");
+            eprintln!("usage: ali --mcp <socket>");
             return ExitCode::from(2);
         };
         return match agent::run(std::path::Path::new(&socket)) {
@@ -142,10 +143,11 @@ fn main() -> ExitCode {
         gpui_kit::init(cx);
         theme::install(cx);
         let options = WindowOptions {
+            // Match the existing desktop entry so launchers still group this window.
             app_id: Some("zmk-keymap-studio".into()),
             #[cfg(target_os = "linux")]
             icon: image::load_from_memory_with_format(
-                include_bytes!("../../../packaging/linux/zmk-keymap-studio.png"),
+                include_bytes!("../../../packaging/linux/ali.png"),
                 image::ImageFormat::Png,
             )
             .ok()
@@ -162,7 +164,7 @@ fn main() -> ExitCode {
             // on Wayland has no server-side decorations, so without one the
             // window had no close button at all.
             titlebar: Some(TitlebarOptions {
-                title: Some("ZMK Keymap Studio".into()),
+                title: Some(APP_NAME.into()),
                 ..component::TitleBar::title_bar_options()
             }),
             window_decorations: Some(WindowDecorations::Client),

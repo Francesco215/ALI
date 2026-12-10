@@ -5,8 +5,9 @@ set -euo pipefail
 main() {
     local mode=${1:-install} name=ALI-x86_64.AppImage id=zmk-keymap-studio
     local base=${XDG_DATA_HOME:-"$HOME/.local/share"}
-    local releases=https://github.com/Francesco215/zmk-keymap-studio/releases/latest/download
+    local releases=https://github.com/Francesco215/ALI/releases/latest/download
     local dir="$base/ali" cli="$HOME/.local/bin/ali"
+    local desktop="$base/applications/$id.desktop"
     local digest filename launcher icon icon_file local_dist
     if [[ $mode == --local ]]; then
         local_dist=$(dirname -- "${BASH_SOURCE[0]}")/../target/dist
@@ -18,6 +19,14 @@ main() {
     flock -w 60 9 || { echo 'Another ALI installation is in progress.' >&2; return 1; }
     stage=$(mktemp -d "$dir/.install.XXXXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
+
+    # Older launchers still point to this AppImage. Refresh the label when writable.
+    if [[ $mode == --update && -f $desktop && ! -L $desktop ]] &&
+        grep -Fxq 'Name=ALI — ZMK Keymap Studio' "$desktop" &&
+        sed 's/^Name=ALI — ZMK Keymap Studio$/Name=ALI/' "$desktop" > "$stage/$id.desktop" &&
+        chmod --reference="$desktop" "$stage/$id.desktop"; then
+        mv -fT "$stage/$id.desktop" "$desktop" || true
+    fi
 
     download() {
         if [[ $mode == --local ]]; then
@@ -60,7 +69,7 @@ main() {
                 *) printf '%s\n' "$line";;
             esac
         done < "$stage/squashfs-root/$id.desktop" > "$stage/$id.desktop"
-        install -m644 "$stage/$id.desktop" "$base/applications/$id.desktop"
+        install -m644 "$stage/$id.desktop" "$desktop"
         ln -sfnT "$dir/$name" "$cli"
     fi
     mv -fT "$stage/$name" "$dir/$name"

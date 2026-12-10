@@ -1,7 +1,8 @@
-# Working on ZMK Keymap Studio
+# Working on ALI
 
-A native ZMK keymap editor in Rust (GPUI Kit). You may be running inside the
-app's own Assistant pane, helping someone test an early version.
+ALI (Advanced Layout Interface) is a native ZMK keymap editor in Rust (GPUI Kit).
+You may be running inside the app's own Assistant pane, helping someone test an
+early version.
 
 ## Where things are
 

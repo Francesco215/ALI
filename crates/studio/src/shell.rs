@@ -349,7 +349,7 @@ impl Shell {
             }
         }));
         self.screen = Some(Screen::Welcome(welcome));
-        window.set_window_title("ZMK Keymap Studio");
+        window.set_window_title(crate::APP_NAME);
         cx.notify();
     }
 
@@ -395,8 +395,9 @@ impl Shell {
         let remembered = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         Settings::update(|s| s.last_keymap = Some(remembered));
         let title = format!(
-            "{} - ZMK Keymap Studio",
-            path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+            "{} - {}",
+            path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
+            crate::APP_NAME,
         );
         let options = StudioOptions {
             path,

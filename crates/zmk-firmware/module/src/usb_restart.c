@@ -7,7 +7,7 @@
  * program opens the port later. A lone remembered rate, whichever it is,
  * never reboots the keyboard.
  *
- * Added to local builds by zmk-keymap-studio (ZMK_EXTRA_MODULES).
+ * Added to local builds by ALI (ZMK_EXTRA_MODULES).
  */
 
 #include <zephyr/device.h>

@@ -21,25 +21,25 @@ You'll see both jobs on the keycap. Press **Ctrl+S** to save.
 ## Install on Linux
 
 On Ubuntu or Debian with a 64-bit Intel or AMD processor, download
-**ALI-amd64.deb** from [Releases](https://github.com/Francesco215/zmk-keymap-studio/releases).
+**ALI-amd64.deb** from [Releases](https://github.com/Francesco215/ALI/releases).
 Open it in your software installer or run `sudo apt install ./ALI-amd64.deb`
-from the download folder. Open **ALI — ZMK Keymap Studio** from your applications
-menu by its violet wing icon. Install a newer package to update.
+from the download folder. Open **ALI** from your applications menu by its violet
+wing icon, or run `ali`. Install a newer package to update.
 
 For a per-user install on 64-bit Intel or AMD Linux, use the AppImage installer:
 
 ```sh
-curl -fsSL https://github.com/Francesco215/zmk-keymap-studio/releases/latest/download/install.sh | bash
+curl -fsSL https://github.com/Francesco215/ALI/releases/latest/download/install.sh | bash
 ```
 
-Open **ALI — ZMK Keymap Studio** from your applications, or run `ali` if
+Open **ALI** from your applications, or run `ali` if
 `~/.local/bin` is on your PATH. ALI checks for updates when it opens. When an
 update is ready, close and reopen ALI to use it. Type `:update-app` in the
 editor to check again. You can also rerun the install command.
 
 For a portable copy, download **ALI-x86_64.AppImage**, enable **Allow executing
 file as program** in its file properties, and double-click it. To update that
-copy, replace the file or use Gear Lever. [Releases](https://github.com/Francesco215/zmk-keymap-studio/releases)
+copy, replace the file or use Gear Lever. [Releases](https://github.com/Francesco215/ALI/releases)
 
 From a checkout with a built AppImage, run `./scripts/install.sh --local` to install that build.
 

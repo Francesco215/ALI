@@ -171,7 +171,7 @@ pub const RULE_PATH: &str = "/etc/udev/rules.d/70-zmk-keymap-studio.rules";
 /// The udev rule that gives the signed-in user the keyboard's serial port.
 pub fn access_rule(ids: &UsbIds) -> String {
     format!(
-        "# Added by ZMK Keymap Studio: lets the signed-in user restart this ZMK keyboard\n\
+        "# Added by ALI: lets the signed-in user restart this ZMK keyboard\n\
          # into its bootloader over USB. ModemManager is told to leave the port alone.\n\
          SUBSYSTEM==\"tty\", ATTRS{{idVendor}}==\"{:04x}\", ATTRS{{idProduct}}==\"{:04x}\", \
          TAG+=\"uaccess\", ENV{{ID_MM_DEVICE_IGNORE}}=\"1\"\n",
@@ -181,7 +181,11 @@ pub fn access_rule(ids: &UsbIds) -> String {
 
 /// Whether the rule for `ids` is installed already.
 pub fn access_installed(ids: &UsbIds) -> bool {
-    std::fs::read_to_string(RULE_PATH).is_ok_and(|t| t == access_rule(ids))
+    std::fs::read_to_string(RULE_PATH).is_ok_and(|installed| {
+        let current = access_rule(ids);
+        installed == current
+            || installed == current.replacen("# Added by ALI:", "# Added by ZMK Keymap Studio:", 1)
+    })
 }
 
 /// The command that installs [`access_rule`] as root (pkexec asks for the

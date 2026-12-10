@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive zmk-keymap-studio on a private Xvfb display, for automated checks.
+"""Drive ALI on a private Xvfb display, for automated checks.
 
 Nothing here touches the user's real desktop: the app runs on its own X
 server (Xvfb) with Mesa's software Vulkan driver, input is synthesised with
@@ -156,7 +156,7 @@ def cmd_start(args):
     env["XDG_SESSION_TYPE"] = "x11"
     env["VK_ICD_FILENAMES"] = "/usr/share/vulkan/icd.d/lvp_icd.json"
     env.setdefault("RUST_LOG", "info")
-    binary = os.environ.get("STUDIO_BIN", os.path.join(ROOT, "target/debug/zmk-keymap-studio"))
+    binary = os.environ.get("STUDIO_BIN", os.path.join(ROOT, "target/debug/ali"))
     log = open(os.path.join(STATE_DIR, "app.log"), "w")
     argv = [binary, *([] if keymap == "-" else [keymap]), *extra]
     app = subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)

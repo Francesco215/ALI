@@ -48,7 +48,7 @@ jobs:
           name: ALI-linux-x86_64
       - run: |
           release="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
-          icon="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/packaging/linux/zmk-keymap-studio.png"
+          icon="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/packaging/linux/ali.png"
           cat > release-notes.md <<EOF
           <img src="$icon" width="72" alt="ALI violet wing icon">
 

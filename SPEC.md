@@ -1,6 +1,7 @@
-# ZMK Keymap Studio: spike spec
+# ALI · Advanced Layout Interface
 
-A native (GPUI) ZMK keymap editor. This spike proves three things on Ubuntu:
+A native ZMK keymap editor built with GPUI Kit. The original Ubuntu spike
+proved three things:
 
 1. **Rendering**: the Corne layout (`data/corne-layout.json`) draws with its
    rotated thumb keys in the right places, and clicking any key selects exactly
@@ -19,7 +20,7 @@ Layout of the workspace:
 | `crates/zmk-core` | Pure Rust: keymap parsing/editing, physical layouts, keycode catalogue. No UI. |
 | `crates/zmk-firmware` | Pure Rust, no UI: local firmware builds, UF2 flashing, restarting the keyboard over USB, git history (and the `zmk-fw` CLI). |
 | `crates/zmk-firmware/module/` | A Zephyr module added to every local build: restart into the bootloader on a USB serial signal (see below). |
-| `crates/studio` | The GPUI Kit app (`zmk-keymap-studio` binary). |
+| `crates/studio` | The GPUI Kit app (`ali` binary). |
 | `crates/studio/src/agent/` | Assistant setup and the local MCP server (see below). |
 | `scripts/zmk-setup.sh` | Installs the build environment (built into the binary; the app and `zmk-fw setup` run it). |
 | `data/` | `corne-layout.json` (QMK-style info.json), `zmk-keycodes.json` and `zmk-behaviors.json` (ZMK, MIT, see `data/LICENSE-ZMK`), `keymap-drawer/` (keyboard-to-layout table and layouts from keymap-drawer, MIT, rebuilt by `scripts/vendor-keymap-drawer.py`), `fonts/` (JetBrains Mono, OFL, built into the binary). |
@@ -29,20 +30,24 @@ Layout of the workspace:
 ## Linux distribution
 
 The native amd64 package for Ubuntu and Debian installs the ALI launcher and
-its violet wing icons in the system applications menu. The package manager
-handles installation, removal, and upgrades to newer downloaded packages.
+its violet wing icons in the system applications menu and provides the `ali`
+command. The package manager handles installation, removal, and upgrades to
+newer downloaded packages. The package and desktop entry retain their original
+IDs so upgrades and pinned launchers keep working. The native package also
+keeps the previous executable path as an alias for existing integrations.
 
-The Linux installer downloads the x86_64 AppImage from the latest public release,
-verifies its SHA-256 checksum, and adds a desktop launcher with the violet wing
-icon and an `ali` command under `~/.local/bin`. The managed copy lives in
-`$XDG_DATA_HOME/ali` (normally `~/.local/share/ali`). The installed launcher
-points directly to its icon file, and the app embeds the same artwork for X11
-window icons.
+The Linux installer downloads the x86_64 AppImage from the latest public release
+of `Francesco215/ALI`, verifies its SHA-256 checksum, and adds a desktop launcher
+with the violet wing icon and an `ali` command under `~/.local/bin`. The
+managed copy lives in `$XDG_DATA_HOME/ali` (normally `~/.local/share/ali`). The
+installed launcher points directly to its icon file, and the app embeds the
+same artwork for X11 window icons.
 
 The managed app checks on launch or on `:update-app`. It downloads in the
 background and replaces the executable only after verification. The open session
-continues until the user closes it. A portable copy can be updated by hand or
-through Gear Lever. `:update` continues to install firmware on the keyboard.
+continues until the user closes it. The update check also refreshes the old
+display name in an existing managed launcher. A portable copy can be updated by
+hand or through Gear Lever. `:update` continues to install firmware on the keyboard.
 
 `scripts/package-appimage.sh` writes the AppImage, SHA-256 checksum and zsync
 metadata to `target/dist/`. Run `scripts/install.sh --local` to install that
@@ -237,8 +242,11 @@ pub fn keystroke_to_zmk(key: &str, mods: Mods) -> Option<String>;
 
 ## `studio` (UI)
 
-`zmk-keymap-studio [<path/to/file.keymap>] [--layout <info.json>] [--layout-name <name>]`.
+`ali [<path/to/file.keymap>] [--layout <info.json>] [--layout-name <name>]`.
 Default layout: `data/corne-layout.json`.
+
+The window title is **ALI** on startup and includes the keymap filename in
+the editor.
 
 The look is a terminal-style editor (`theme.rs`, `tui.rs`): Tokyo Night
 colours, JetBrains Mono, square panes with their titles in the border, the current
@@ -563,7 +571,7 @@ The first-launch splash reports `{"screen": "splash", "window": ...}`.
 assistant’s CLI name where supported. The command includes the path to the
 current ALI executable (the outer AppImage when installed) and the editor socket.
 
-The assistant starts `zmk-keymap-studio --mcp <socket>` as its stdio server. The
+The assistant starts `ali --mcp <socket>` as its stdio server. The
 server forwards tool calls to the running editor over a socket in a private
 directory. One ALI instance owns that connection at a time.
 

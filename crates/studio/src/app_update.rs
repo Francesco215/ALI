@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 /// Desktop apps can inherit APPIMAGE from the terminal that launched them.
 pub fn image() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("APPDIR")?);
-    if std::env::current_exe().ok()? != dir.join("usr/bin/zmk-keymap-studio").canonicalize().ok()? {
+    if std::env::current_exe().ok()? != dir.join("usr/bin/ali").canonicalize().ok()? {
         return None;
     }
     PathBuf::from(std::env::var_os("APPIMAGE")?).canonicalize().ok()
