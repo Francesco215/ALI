@@ -15,7 +15,6 @@ use gpui_kit::component::{Disableable as _, Sizable as _, TitleBar, h_flex, v_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
-use zmk_core::catalog::Catalog;
 use zmk_core::keycodes::KeycodeCatalog;
 use zmk_core::keymap::Keymap;
 use zmk_core::layout::PhysicalLayout;
@@ -35,6 +34,9 @@ use crate::shell::{self, Launch};
 use crate::splash;
 use crate::theme::{self, color};
 use crate::tui::{self, Mode, STATUS_HEIGHT, focused_pane, pane};
+
+mod gallery;
+use gallery::ShapeGallery;
 
 pub enum WelcomeEvent {
     /// Open this keymap. `setup`: start the one-time download first; `tour`:
@@ -136,9 +138,9 @@ pub struct Welcome {
     updating_drive: bool,
     source: Source,
     address: Entity<InputState>,
-    shape_search: Entity<InputState>,
-    thumbnails: std::collections::HashMap<(&'static str, &'static str), Rc<Art>>,
+    gallery: ShapeGallery,
     _shape_subscription: Subscription,
+    _gallery_keys: Subscription,
     cloning: bool,
     open_after_clone: bool,
     clone_error: Option<String>,
@@ -225,14 +227,23 @@ impl Welcome {
                 }
             }
         });
-        let shape_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search keyboards…"));
-        let shape_subscription = cx.subscribe_in(&shape_search, window, |this, _, event, window, cx| {
+        let gallery = ShapeGallery::new(window, cx);
+        let shape_subscription = cx.subscribe_in(&gallery.search, window, |this, _, event, window, cx| {
+            if !matches!(this.page, Page::Step(Step::Gallery)) {
+                return;
+            }
             match event {
-                InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } if matches!(this.page, Page::Step(Step::Gallery)) => {
-                    this.pick_first_shape(window, cx);
-                }
+                InputEvent::Change => this.refresh_gallery(window, cx),
+                InputEvent::PressEnter { .. } => this.confirm_shape(window, cx),
                 _ => {}
+            }
+        });
+        // The input handles these keys itself unless the gallery takes them first.
+        let view = cx.entity().downgrade();
+        let gallery_keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let handled = view.update(cx, |this, cx| this.gallery_keystroke(&event.keystroke, window, cx));
+            if handled.unwrap_or(false) {
+                cx.stop_propagation();
             }
         });
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("github.com/you/zmk-config"));
@@ -273,9 +284,9 @@ impl Welcome {
             updating_drive: false,
             source: Source::Computer,
             address,
-            shape_search,
-            thumbnails: Default::default(),
+            gallery,
             _shape_subscription: shape_subscription,
+            _gallery_keys: gallery_keys,
             cloning: false,
             open_after_clone: false,
             clone_error: None,
@@ -303,7 +314,7 @@ impl Welcome {
     /// Return keyboard input to the current setup or chooser page.
     pub fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.page, Page::Step(Step::Gallery)) {
-            self.shape_search.update(cx, |s, cx| s.focus(window, cx));
+            self.gallery.search.update(cx, |s, cx| s.focus(window, cx));
         } else if matches!(self.page, Page::Step(Step::Keymap)) && self.source == Source::GitHub {
             self.address.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -366,7 +377,7 @@ impl Welcome {
                 Source::Computer => self.continue_selected(window, cx),
                 Source::GitHub => self.fetch(window, cx),
             },
-            Page::Step(Step::Gallery) => self.pick_first_shape(window, cx),
+            Page::Step(Step::Gallery) => self.confirm_shape(window, cx),
             Page::Step(Step::Shape) => {
                 if self.preview.is_some() {
                     self.step(Step::Tools, window, cx);
@@ -625,10 +636,7 @@ impl Welcome {
         }
         let key = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
-        if matches!(self.page, Page::Step(Step::Gallery)) && self.shape_search.read(cx).focus_handle(cx).contains_focused(window, cx) {
-            if key == "escape" {
-                self.step(Step::Shape, window, cx);
-            }
+        if matches!(self.page, Page::Step(Step::Gallery)) {
             return;
         }
         // The address field takes its own keys; Esc leaves it.
@@ -685,7 +693,7 @@ impl Welcome {
         cx.notify();
     }
 
-    fn write_debug_state(&self, window: &Window) {
+    fn write_debug_state(&self, window: &Window, cx: &App) {
         let Some(writer) = &self.debug_state else { return };
         if self.splash_frame.is_some() {
             writer.write_value(window.bounds(), json!({ "screen": "splash" }));
@@ -694,6 +702,7 @@ impl Welcome {
         let page = match &self.page {
             Page::Choose => json!({ "name": "choose" }),
             Page::Setup { keymap, update } => json!({ "name": "setup", "keymap": keymap, "update": update }),
+            Page::Step(Step::Gallery) => self.gallery_debug_state(cx),
             Page::Step(step) => json!({ "name": step.name() }),
         };
         writer.write_value(
@@ -891,21 +900,14 @@ impl Welcome {
     }
 
     /// One step: its title, a sentence, what it asks, and back / continue.
-    fn render_step(&self, step: Step, cx: &mut Context<Self>) -> AnyElement {
-        let title = match step {
-            Step::Plug => "Connect your keyboard",
-            Step::Keymap => "Where are your key settings?",
-            Step::Shape if self.preview.is_none() => "Looking for key settings on this computer…",
-            Step::Gallery => "Choose another shape",
-            Step::Shape => "Does this look like your keyboard?",
-            Step::Tools => "Build tools",
-        };
-        let (content, buttons) = match step {
-            Step::Plug => self.plug_step(cx),
-            Step::Keymap => self.keymap_step(cx),
-            Step::Shape => self.shape_step(cx),
-            Step::Gallery => self.gallery_step(cx),
-            Step::Tools => self.tools_step(cx),
+    fn render_step(&self, step: Step, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let (title, (content, buttons)) = match step {
+            Step::Plug => ("Connect your keyboard", self.plug_step(cx)),
+            Step::Keymap => ("Where are your key settings?", self.keymap_step(cx)),
+            Step::Shape if self.preview.is_none() => ("Looking for key settings on this computer…", self.shape_step(cx)),
+            Step::Shape => ("Does this look like your keyboard?", self.shape_step(cx)),
+            Step::Gallery => return self.render_gallery(window, cx),
+            Step::Tools => ("Build tools", self.tools_step(cx)),
         };
         let body = v_flex()
             .w_full()
@@ -1096,92 +1098,6 @@ impl Welcome {
         (content, buttons)
     }
 
-    fn open_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.preview.is_none() {
-            return;
-        }
-        if self.thumbnails.is_empty() {
-            for (board, layout) in Catalog::bundled().search_shapes("", 0) {
-                self.thumbnails.insert((board, &layout.name), Rc::new(Art::picture(layout)));
-            }
-        }
-        self.step(Step::Gallery, window, cx);
-        self.shape_search.update(cx, |s, cx| {
-            s.set_value("", window, cx);
-            s.focus(window, cx);
-        });
-    }
-
-    fn preview_keys(&self) -> usize {
-        self.preview.as_ref().and_then(|p| p.keymap.layers().first()).map_or(0, |l| l.bindings.len())
-    }
-
-    fn pick_first_shape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.shape_search.read(cx).value();
-        if let Some((board, layout)) = Catalog::bundled().search_shapes(&query, self.preview_keys()).first() {
-            self.pick_shape(board, layout, window, cx);
-        }
-    }
-
-    fn pick_shape(&mut self, board: &str, layout: &PhysicalLayout, window: &mut Window, cx: &mut Context<Self>) {
-        if self.preview_keys() != layout.keys.len() {
-            return;
-        }
-        let Some(path) = self.chosen_path().and_then(|p| p.canonicalize().ok()) else { return };
-        Settings::update(|settings| {
-            settings.layouts.insert(path, crate::settings::LayoutChoice::Bundled {
-                board: board.to_string(),
-                variant: layout.name.clone(),
-            });
-        });
-        self._layout = None;
-        if let Some(preview) = &mut self.preview {
-            preview.layout = layout.clone();
-            preview.fallback_grid = false;
-            preview.manually_chosen = true;
-        }
-        self.step(Step::Shape, window, cx);
-    }
-
-    fn gallery_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
-        let keys = self.preview_keys();
-        let hits = Catalog::bundled().search_shapes(&self.shape_search.read(cx).value(), keys);
-        let mut results = v_flex().id("shape-results").w_full().h(px(284.)).overflow_y_scroll().gap(px(8.));
-        if hits.is_empty() {
-            results = results.child("No matching keyboards.");
-        }
-        let split = hits.partition_point(|(_, layout)| layout.keys.len() == keys);
-        for (group, title) in [(&hits[..split], format!("Matches your {keys} keys")), (&hits[split..], "Other key counts".into())] {
-            if group.is_empty() {
-                continue;
-            }
-            results = results.child(div().text_xs().text_color(color(theme::TEXT_SOFT)).child(title));
-            for pair in group.chunks(2) {
-                let mut row = h_flex().w_full().gap(px(8.)).flex_none();
-                for &(board, layout) in pair {
-                    let compatible = layout.keys.len() == keys;
-                    let tile = v_flex().id(SharedString::from(format!("{board}:{}", layout.name)))
-                        .w(relative(0.48)).min_w_0().p(px(8.)).rounded(px(5.))
-                        .border_1().border_color(color(theme::BORDER))
-                        .child(illustration::picture(self.thumbnails[&(board, layout.name.as_str())].clone(), 146., 48., compatible))
-                        .child(div().truncate().child(board.trim_end_matches("_rotated").replace('_', " ")))
-                        .child(div().truncate().text_xs().text_color(color(theme::TEXT_SOFT))
-                            .child(format!("{} · {} keys", layout.name.trim_start_matches("LAYOUT_"), layout.keys.len())))
-                        .when(compatible, |d| d.cursor_pointer().hover(|s| s.bg(color(theme::SURFACE)))
-                            .on_click(cx.listener(move |this, _, window, cx| this.pick_shape(board, layout, window, cx))));
-                    row = row.child(tile);
-                }
-                results = results.child(row);
-            }
-        }
-        let content = v_flex().gap(px(8.)).child(Input::new(&self.shape_search)).child(results);
-        let buttons = h_flex().child(self.back_button(cx)).child(div().flex_1()).child(
-            Button::new("layout-file").ghost().label("Open a layout file…")
-                .on_click(cx.listener(|this, _, window, cx| this.choose_layout(window, cx))),
-        );
-        (content.into_any_element(), buttons)
-    }
-
     fn tools_step(&self, cx: &mut Context<Self>) -> (AnyElement, Div) {
         let line = |mark: &'static str, tone: u32, text: String| {
             h_flex()
@@ -1304,7 +1220,7 @@ pub fn tilde(path: &std::path::Path) -> String {
 
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.write_debug_state(window);
+        self.write_debug_state(window, cx);
         if let Some(frame) = self.splash_frame {
             return v_flex()
                 .size_full()
@@ -1340,7 +1256,7 @@ impl Render for Welcome {
         let page = match self.page.clone() {
             Page::Choose => self.render_choose(cx),
             Page::Setup { keymap, update } => self.render_download(keymap, update, cx),
-            Page::Step(step) => self.render_step(step, cx),
+            Page::Step(step) => self.render_step(step, window, cx),
         };
         v_flex()
             .size_full()

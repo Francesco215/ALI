@@ -1,7 +1,9 @@
 //! The pieces every screen is built from: titled panes, the mode badge of the
 //! status line, and the key hints along the bottom.
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::h_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme::{self, color};
@@ -53,15 +55,19 @@ impl Mode {
 /// A bordered box with its title set into the top border. Size the returned
 /// element; `body` fills the box.
 pub fn pane(title: impl Into<SharedString>, accent: u32, body: impl IntoElement) -> Div {
-    bordered(title.into(), accent, theme::BORDER, body)
+    bordered(title.into(), accent, theme::BORDER, None, body)
+}
+
+pub fn editor_pane(title: impl Into<SharedString>, accent: u32, text: Pixels, body: impl IntoElement) -> Div {
+    bordered(title.into(), accent, theme::BORDER, Some(text), body)
 }
 
 /// A [`pane`] whose border has the accent colour too: the one that has the keys.
 pub fn focused_pane(title: impl Into<SharedString>, accent: u32, body: impl IntoElement) -> Div {
-    bordered(title.into(), accent, accent, body)
+    bordered(title.into(), accent, accent, None, body)
 }
 
-fn bordered(title: SharedString, accent: u32, border: u32, body: impl IntoElement) -> Div {
+fn bordered(title: SharedString, accent: u32, border: u32, text: Option<Pixels>, body: impl IntoElement) -> Div {
     div()
         .relative()
         .flex()
@@ -75,6 +81,7 @@ fn bordered(title: SharedString, accent: u32, border: u32, body: impl IntoElemen
                 .w_full()
                 .rounded(px(6.))
                 .border_1()
+                .when(text.is_some(), |d| d.rounded_none().border_2())
                 .border_color(color(border))
                 .child(body),
         )
@@ -86,13 +93,29 @@ fn bordered(title: SharedString, accent: u32, border: u32, body: impl IntoElemen
                 .left(px(10.))
                 .px(px(6.))
                 .line_height(px(18.))
+                .when_some(text, |d, text| {
+                    d.top(-text * 0.6).line_height(text * 1.2).text_size(text)
+                })
                 .bg(color(theme::BG))
                 .text_color(color(accent))
-                .text_xs()
+                .when(text.is_none(), |d| d.text_xs())
                 .font_weight(FontWeight::BOLD)
-                .whitespace_nowrap()
+                .max_w(relative(0.9))
+                .truncate()
                 .child(title),
         )
+}
+
+/// Scale the editor chrome with the available width. Keycap legends are sized by the drawing.
+pub fn editor_text(window: &Window) -> Pixels {
+    (window.viewport_size().width * 0.0155).clamp(px(12.), px(22.))
+}
+
+pub fn text_action(id: &'static str, label: &'static str, text: Pixels, tone: u32) -> Button {
+    Button::new(id)
+        .text()
+        .accessibility_label(label)
+        .child(div().text_size(text).text_color(color(tone)).child(label))
 }
 
 pub fn mode_badge(mode: Mode) -> Div {

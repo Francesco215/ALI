@@ -269,10 +269,17 @@ checkboxes and dialogs match. Keys are drawn as key caps, not text.
      the repository rejects their sign-in. Leaving the GitHub step or editing the address lets
      the current download finish without taking the user away from their new choice.
      **Other key settings…** lets the user switch to another keymap.
-     `n` opens a gallery of bundled keyboard shapes. Its local search shares
-     keycode name scoring and accepts single-character typos in board names.
-     Shapes with the right key count come first. Click one or press Enter on
-     the first compatible result. A file picker also accepts custom layouts.
+     **Choose another shape…** (`n`) opens a gallery of bundled keyboards
+     under **Setup · 2 of 3**. Search comes first. The cards have names in
+     their borders and center a large preview of each shape. Only the title
+     and keycaps turn green on the highlighted card. The current shape is
+     highlighted first when it is in the gallery. Browse compatible shapes
+     first, with other key counts below for reference. Typing filters to
+     compatible matches and accepts single-character typos in board names.
+     Click a compatible card or use ↑ and ↓ to highlight it. Enter or
+     **Use [keyboard]** confirms it, and Esc returns to the previous
+     shape preview. The footer shows those shortcuts and offers a custom
+     layout file.
      Studio remembers the selected layout for this keymap. An explicit choice
      in setup also overrides the launch layout when setup opens the editor.
   3. Building tools: the one-time download only on an explicit click
@@ -287,18 +294,30 @@ checkboxes and dialogs match. Keys are drawn as key caps, not text.
   keyboard's firmware yet, a second page offers the one-time download.
   Each keymap gets a fresh editor, so undo, history and background jobs never
   carry over; a pending flash is cancelled.
-- **Panes**: Layers (click or `0`–`9`; "+ add a layer"), Combos and Macros
-  (read from the keymap, read-only), Keyboard (config, target, what is on it,
-  the two checkboxes), Keymap, Key (the selected key's behavior and
-  parameters, and what it does in plain words) and Log (past status lines).
-  The status line has the mode, keyboard, layer, an unsaved marker, whether a
-  keyboard is plugged in, the firmware pill, **Assistant**, **History**,
-  **Save** and **Update Keyboard**.
+- **Editor**: The title bar shows the mode, the keyboard and file picker,
+  an unsaved marker when needed, and **History**, **Save** and green
+  **Update Keyboard** actions. The sidebar highlights the active layer.
+  Click a layer or press `0`–`9` to switch, and use **+ add a layer** to
+  add one. Read-only **Combos** and **Macros**
+  panes sit beneath Layers and appear only when they have entries. Combos
+  show the keys and what they trigger, and Macros list their names.
+  The editor uses square pane borders and scales its labels with window
+  width. The keyboard fills the main pane and stays in place on selection.
+  Right-click a key to see what it does, review its binding and parameters,
+  **Edit**, or **Press a key**.
+- **Footer**: Normal mode shows clickable Find, Command, Undo and Help
+  shortcuts, action feedback and firmware status, and **Activity** for
+  past messages and the startup summary. **Keyboard** opens config details
+  and the two checkboxes.
+  The standalone keymap label explains how to open a config for updates.
+  Assistant setup is in Help, and modes with active input show their own
+  shortcuts.
 - **Keyboard**: drawn on a `canvas` so rotated keys are real rotated shapes
-  (GPUI cannot rotate divs or text): a cap with a side below its face, the
-  selected one lifted with a glow; the label stays upright. Hold-taps show
-  the tap with the hold above (`SFT` over `F`, `L1` over `SPACE`), colour says
-  the kind (amber hold, purple layer). Clicking uses
+  (GPUI cannot rotate divs or text). Each cap has a side below its face.
+  The selected cap lifts slightly and has a solid green face with dark
+  upright labels. Hold-taps show the tap with the hold above (`SFT` over
+  `F`, `L1` over `SPACE`). On unselected caps, colour says the kind
+  (amber hold, purple layer). Clicking uses
   `PhysicalLayout::hit_test`.
 - **Normal mode** (no field focused): click or `h j k l` / arrows select,
   `enter` or double-click edits, `0`–`9` shows a layer, `/` finds a key, `:`
@@ -354,8 +373,8 @@ Update Keyboard explains that and offers **Choose Keyboard…**.
   `Edit 3 keys (Base, Raise)`), then builds the keymap's target in the
   background (`west build`, mirroring `build-user-config.yml`, with
   `-DZMK_CONFIG` pointing at the real config dir). A save during a build
-  queues one rebuild. Nothing is ever pushed. Both are checkboxes in the
-  inspector's Keyboard section.
+  queues one rebuild. Nothing is ever pushed. Both are checkboxes in
+  **Keyboard details**, opened from the footer.
 - **Update Keyboard** (Ctrl+U) saves if needed, builds if the build is not of
   the saved text, then waits for a UF2 bootloader drive (mounting drives
   labelled like known bootloaders through `udisksctl`) whose `INFO_UF2.TXT`
@@ -448,12 +467,15 @@ On the welcome screens the file holds `{"screen": "welcome", "switching",
 "page": {"name": "choose"} | {"name": "setup", "keymap", "update"} (the
 download page) | {"name": "plug" | "keymap" | "shape" | "gallery" | "tools"}
 (setup steps), "message", "connected": ["Corne"], "window"}`.
+The gallery page includes the search query, compatible matches, the name
+of the highlighted shape, and the number of visible shapes with other key
+counts.
 The first-launch splash reports `{"screen": "splash", "window": ...}`.
 `scripts/xharness.py start -` starts the app without a keymap.
 
 ## Assistant connections
 
-**Assistant**, Ctrl+Shift+A, or `:assistant` shows one `mcp add` command with a
+**Assistant setup** in Help, Ctrl+Shift+A, or `:assistant` shows one `mcp add` command with a
 **Copy** button. The user can paste it into their assistant or prefix it with the
 assistant’s CLI name where supported. The command includes the path to the
 current ALI executable (the outer AppImage when installed) and the editor socket.

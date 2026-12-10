@@ -2,6 +2,8 @@
 //! line at the bottom for `:` commands and `/` to find a key. Also the hint
 //! bar that line replaces.
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -822,6 +824,7 @@ impl Studio {
         const KEYS: &[(&str, &str)] = &[
             ("click, h j k l", "select a key"),
             ("enter, double-click", "edit the key"),
+            ("right-click a key", "view details or edit"),
             ("0 – 9", "show a layer"),
             ("/", "find a key"),
             (":", "command line"),
@@ -831,11 +834,17 @@ impl Studio {
             ("ctrl-u", "update the keyboard"),
             ("ctrl-h", "history"),
             ("ctrl-o", "another keyboard"),
-            ("ctrl-shift-a", "assistant"),
+            (crate::agent::SHORTCUT, "assistant setup"),
         ];
         let view = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, _| {
             let view = view.clone();
+            let assistant = view.clone();
+            let open_assistant = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                window.close_dialog(cx);
+                assistant.update(cx, |_, cx| cx.emit(StudioEvent::OpenAssistant)).ok();
+            };
+            let confirm = open_assistant.clone();
             let line = |key: String, about: &'static str| {
                 h_flex()
                     .gap(px(10.))
@@ -848,6 +857,10 @@ impl Studio {
                 .w(px(840.))
                 .on_close(move |_, window, cx| {
                     view.update(cx, |this, cx| this.focus_editor(window, cx)).ok();
+                })
+                .on_ok(move |event, window, cx| {
+                    confirm(event, window, cx);
+                    false
                 })
                 .child(
                     div().id("help").max_h(px(460.)).overflow_y_scroll().child(
@@ -866,6 +879,9 @@ impl Studio {
                             }))),
                     ),
                 )
+                .footer(DialogFooter::new().child(
+                    Button::new("assistant").ghost().label("Assistant setup").on_click(open_assistant),
+                ))
         });
     }
 
@@ -947,8 +963,8 @@ impl Studio {
         )
     }
 
-    pub(super) fn render_hint_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let bar = tui::hint_bar();
+    pub(super) fn render_hint_bar(&self, text: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        let bar = tui::hint_bar().h((text * 1.94).max(px(30.)));
         if let Some(line) = &self.line {
             let (prefix, accent) = match line {
                 Line::Command { .. } => (":", theme::AMBER),
@@ -996,37 +1012,46 @@ impl Studio {
                 .child(tui::hint("esc", "back"))
                 .into_any_element();
         }
-        let layers = format!("0-{}", self.keymap.layers().len().clamp(1, 10) - 1);
-        bar.child(tui::hint("click", "select"))
-            .child(tui::hint_button("hint-edit", "enter", "edit").on_click(cx.listener(|this, _, window, cx| {
-                this.open_editor(window, cx);
-            })))
-            .child(tui::hint(layers, "layer"))
-            .child(tui::hint_button("hint-find", "/", "find").on_click(cx.listener(|this, _, window, cx| {
+        let size = text * 0.91;
+        let hint = |id, key, label| tui::hint_button(id, key, label).px_0().gap(size * 0.6).text_size(size);
+        bar.px(text * 0.66)
+            .gap(text * 0.94)
+            .border_t_2()
+            .border_color(color(theme::SURFACE))
+            .child(hint("hint-find", "/", "find").on_click(cx.listener(|this, _, window, cx| {
                 this.open_find(window, cx);
             })))
-            .child(tui::hint_button("hint-command", ":", "command").on_click(cx.listener(|this, _, window, cx| {
+            .child(hint("hint-command", ":", "command").on_click(cx.listener(|this, _, window, cx| {
                 this.open_command("", window, cx);
             })))
-            .child(tui::hint_button("hint-undo", "u", "undo").on_click(cx.listener(|this, _, window, cx| {
+            .child(hint("hint-undo", "u", "undo").on_click(cx.listener(|this, _, window, cx| {
                 this.undo(window, cx);
                 this.focus_editor(window, cx);
             })))
-            .child(tui::hint_button("hint-save", "ctrl-s", "save").on_click(cx.listener(|this, _, window, cx| {
-                this.save(cx);
-                this.focus_editor(window, cx);
-            })))
-            .child(tui::hint_button("hint-help", "?", "help").on_click(cx.listener(|this, _, window, cx| {
+            .child(hint("hint-help", "?", "help").on_click(cx.listener(|this, _, window, cx| {
                 this.open_help(window, cx);
             })))
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(color(theme::TEXT_SOFT)).child(self.status.clone()))
+            .when(self.plugged, |d| {
+                d.child(
+                    div().id("connected").flex_none().text_xs().text_color(color(theme::GREEN)).child("● USB")
+                        .tooltip(|window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new("Keyboard connected").build(window, cx)
+                        }),
+                )
+            })
+            .when(self.fw.repo.is_some(), |d| {
+                d.child(
+                    tui::text_action("keyboard-details", "Keyboard", size, theme::TEXT_SOFT)
+                        .tooltip("Keyboard details and settings")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_keyboard_details(window, cx))),
+                )
+            })
+            .children(self.render_firmware_status(size, cx))
             .child(
-                tui::hint_button("hint-flash", ":flash", "update keyboard").on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.flash(window, cx);
-                        this.focus_editor(window, cx);
-                    },
-                )),
+                tui::text_action("activity", "activity ▾", size, theme::TEXT_SOFT)
+                    .tooltip("Activity")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_activity(window, cx))),
             )
             .into_any_element()
     }
