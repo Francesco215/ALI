@@ -240,7 +240,8 @@ pub fn diff_lines(repo: &Path, commit: &str, file: &Path) -> Result<Vec<String>,
     let text = output(cmd)?;
     Ok(text
         .lines()
-        .filter(|l| (l.starts_with('+') || l.starts_with('-')) && !l.starts_with("+++") && !l.starts_with("---"))
+        .skip_while(|line| !line.starts_with("@@ "))
+        .filter(|line| line.starts_with('+') || line.starts_with('-'))
         .map(str::to_string)
         .collect())
 }
@@ -266,7 +267,7 @@ mod tests {
         let dir = repo("only");
         let keymap = dir.join("k.keymap");
         let other = dir.join("other.txt");
-        std::fs::write(&keymap, "a\n").unwrap();
+        std::fs::write(&keymap, "--a\n").unwrap();
         std::fs::write(&other, "x\n").unwrap();
         let c = commit_file(&dir, &keymap, "first").unwrap().unwrap();
         assert_eq!(c.subject, "first");
@@ -276,15 +277,15 @@ mod tests {
         let mut add = git(&dir);
         add.args(["add", "other.txt"]);
         output(add).unwrap();
-        std::fs::write(&keymap, "b\n").unwrap();
+        std::fs::write(&keymap, "++b\n").unwrap();
         commit_file(&dir, &keymap, "second").unwrap().unwrap();
         let mut staged = git(&dir);
         staged.args(["diff", "--cached", "--name-only"]);
         assert_eq!(output(staged).unwrap(), "other.txt");
         let history = log(&dir, Some(&keymap), 10).unwrap();
         assert_eq!(history.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["second", "first"]);
-        assert_eq!(show_file(&dir, &history[1].hash, &keymap).unwrap(), "a\n");
-        assert_eq!(diff_lines(&dir, &history[0].hash, &keymap).unwrap(), ["-a", "+b"]);
+        assert_eq!(show_file(&dir, &history[1].hash, &keymap).unwrap(), "--a\n");
+        assert_eq!(diff_lines(&dir, &history[0].hash, &keymap).unwrap(), ["---a", "+++b"]);
         assert!(is_repo(&dir));
         std::fs::remove_dir_all(dir).unwrap();
     }

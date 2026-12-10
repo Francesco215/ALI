@@ -275,6 +275,12 @@ impl Studio {
             == Some(short);
         let built =
             matches!(&self.fw.build, BuildState::Done { commit: Some(hash), .. } if hash == short);
+        let added = self
+            .history_diff
+            .iter()
+            .filter(|line| line.starts_with('+'))
+            .count();
+        let removed = self.history_diff.len() - added;
         v_flex()
             .pl(gutter)
             .pr_2p5()
@@ -294,32 +300,14 @@ impl Studio {
                         row.child(div().text_color(color(theme::BLUE)).child("● built"))
                     }),
             )
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .bg(color(theme::BG_DARK))
-                    .px_1p5()
-                    .py_1()
-                    .text_sm()
-                    .when(self.history_diff.is_empty(), |diff| {
-                        diff.child(
-                            div()
-                                .text_color(color(theme::TEXT_DIM))
-                                .child("No changed lines"),
-                        )
-                    })
-                    .children(self.history_diff.iter().take(12).map(|line| {
-                        let tone = if line.starts_with('-') {
-                            theme::RED
-                        } else {
-                            theme::GREEN
-                        };
-                        div()
-                            .whitespace_normal()
-                            .text_color(color(tone))
-                            .child(line.clone())
-                    })),
-            )
+            .child(h_flex().gap_2().text_sm().when_else(
+                self.history_diff.is_empty(),
+                |row| row.text_color(color(theme::TEXT_DIM)).child("No changed lines"),
+                |row| {
+                    row.child(div().text_color(color(theme::GREEN)).child(format!("+{added}")))
+                        .child(div().text_color(color(theme::RED)).child(format!("-{removed}")))
+                },
+            ))
             .when(self.git_operation.is_none(), |detail| {
                 detail.child(
                     h_flex()

@@ -570,10 +570,11 @@ Update Keyboard explains that and offers **Choose Keyboard…**.
   in the right pane. A narrow graph follows the commits, including branches
   that touched the keymap and were merged. Click a row or use ↑/↓ (or j/k)
   while the pane has focus. The selected row opens inline with the hash,
-  "on keyboard" or "built" status, changed lines and **Restore** (loads it as
-  an undoable unsaved edit). In a keyboard config, **Put on Keyboard** restores,
-  saves as `Restore <hash>: <subject>` and updates the keyboard. Escape closes
-  the pane. Saves that add or rename a layer say so in the commit message.
+  "on keyboard" or "built" status, green added and red removed keymap line
+  counts (for example, `+5 -2`), and **Restore** (loads it as an undoable
+  unsaved edit). In a keyboard config, **Put on Keyboard** restores, saves as
+  `Restore <hash>: <subject>` and updates the keyboard. Escape closes the pane.
+  Saves that add or rename a layer say so in the commit message.
 - **Keyboard** details show the GitHub repository when the work tree has a
   GitHub remote. **Connect to GitHub** adds a remote for an existing GitHub
   repository. History links to the repository or opens Keyboard details
