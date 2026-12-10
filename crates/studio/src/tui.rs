@@ -2,7 +2,9 @@
 //! status line, and the key hints along the bottom.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::h_flex;
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{FocusableExt as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -55,19 +57,14 @@ impl Mode {
 /// A bordered box with its title set into the top border. Size the returned
 /// element; `body` fills the box.
 pub fn pane(title: impl Into<SharedString>, accent: u32, body: impl IntoElement) -> Div {
-    bordered(title.into(), accent, theme::BORDER, None, body)
+    bordered(title.into(), accent, None, body)
 }
 
 pub fn editor_pane(title: impl Into<SharedString>, accent: u32, text: Pixels, body: impl IntoElement) -> Div {
-    bordered(title.into(), accent, theme::BORDER, Some(text), body)
+    bordered(title.into(), accent, Some(text), body)
 }
 
-/// A [`pane`] whose border has the accent colour too: the one that has the keys.
-pub fn focused_pane(title: impl Into<SharedString>, accent: u32, body: impl IntoElement) -> Div {
-    bordered(title.into(), accent, accent, None, body)
-}
-
-fn bordered(title: SharedString, accent: u32, border: u32, text: Option<Pixels>, body: impl IntoElement) -> Div {
+fn bordered(title: SharedString, accent: u32, text: Option<Pixels>, body: impl IntoElement) -> Div {
     div()
         .relative()
         .flex()
@@ -79,10 +76,9 @@ fn bordered(title: SharedString, accent: u32, border: u32, text: Option<Pixels>,
                 .flex_auto()
                 .min_h_0()
                 .w_full()
-                .rounded(px(6.))
                 .border_1()
-                .when(text.is_some(), |d| d.rounded_none().border_2())
-                .border_color(color(border))
+                .when(text.is_some(), |d| d.border_2())
+                .border_color(color(theme::BORDER))
                 .child(body),
         )
         // After the box: GPUI draws a border over what is inside it.
@@ -111,8 +107,21 @@ pub fn editor_text(window: &Window) -> Pixels {
     (window.viewport_size().width * 0.0155).clamp(px(12.), px(22.))
 }
 
+pub fn button(id: impl Into<ElementId>) -> Button {
+    Button::new(id).focus_ring(false).focus_visible(|style| style.underline())
+}
+
+pub fn checkbox(id: impl Into<ElementId>) -> Checkbox {
+    Checkbox::new(id).focus_ring(false).focus_visible(|style| style.underline())
+}
+
+/// A terminal input with a baseline and the native text caret for focus.
+pub fn input(state: &Entity<InputState>) -> Input {
+    Input::new(state).appearance(false).border_b_1().border_color(color(theme::BORDER))
+}
+
 pub fn text_action(id: &'static str, label: &'static str, text: Pixels, tone: u32) -> Button {
-    Button::new(id)
+    button(id)
         .text()
         .accessibility_label(label)
         .child(div().text_size(text).text_color(color(tone)).child(label))
@@ -163,7 +172,6 @@ pub fn hint_button(id: &'static str, key: impl Into<SharedString>, label: impl I
         .id(id)
         .px(px(6.))
         .py(px(2.))
-        .rounded(px(4.))
         .cursor_pointer()
         .hover(|s| s.bg(color(theme::BG_HIGHLIGHT)))
 }
@@ -193,7 +201,7 @@ pub fn row(label: impl Into<SharedString>, value: impl Into<SharedString>, value
 
 /// A progress bar, `fraction` of it filled.
 pub fn bar(fraction: f32) -> Div {
-    div().w_full().h(px(10.)).rounded(px(5.)).bg(color(theme::SURFACE)).child(
-        div().h_full().rounded(px(5.)).bg(color(theme::AMBER)).w(relative(fraction.clamp(0.0, 1.0))),
+    div().w_full().h(px(10.)).bg(color(theme::SURFACE)).child(
+        div().h_full().bg(color(theme::AMBER)).w(relative(fraction.clamp(0.0, 1.0))),
     )
 }

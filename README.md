@@ -13,8 +13,8 @@ Your comments, includes, and hand-aligned columns stay where you put them.
 ## Give Space a second job
 
 Say you want your right thumb to type a space when tapped and open layer 1 when held.
-Select **Space**, press **Enter**, type `&lt 1 SPACE`, and press **Enter** again.
-You'll see both jobs on the keycap. Type `:w` and press **Enter** to save.
+Click **Space**, type `&lt 1 SPACE`, and press **Enter**.
+You'll see both jobs on the keycap. Press **Ctrl+S** to save.
 
 ![ALI editing a Corne keymap. The right thumb key shows layer 1 above Space, and the inspector shows its binding.](docs/images/corne-editor.png)
 
@@ -70,7 +70,8 @@ these shortcuts cover the usual moves.
 | --- | --- |
 | Move across the board | Arrow keys or `h` `j` `k` `l` |
 | Jump to a layer or find a binding | `0`–`9` for layers, `/` to search |
-| Change the selected key | `Enter` to edit, `Shift+Enter` to apply and edit the next key |
+| Change a key | Click it or press `Enter` on the selection. Type a key name and press `Enter` to apply and move to the next key |
+| Change what a key does | `Alt+A` or click the action in the edit row |
 | Undo a change or inspect past saves | `u` or `:history` |
 | Build and update a connected keyboard | `:flash` |
 | Show the commands | `?` |

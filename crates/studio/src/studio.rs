@@ -5,6 +5,7 @@
 mod assistant;
 mod editor;
 mod firmware_ui;
+mod key_editor;
 mod panes;
 
 use std::cell::Cell;
@@ -12,7 +13,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
@@ -28,8 +29,9 @@ use crate::firmware::Firmware;
 use crate::keyboard::{KeyLabel, KeyboardTransform, neighbor};
 use crate::save::save_file;
 use crate::theme::{self, color};
-use crate::tui::Mode;
-use editor::{Editor, Line};
+use crate::tui::{self, Mode};
+use editor::Line;
+use key_editor::Editor;
 
 /// How many status lines the log keeps.
 const LOG_LIMIT: usize = 200;
@@ -163,7 +165,7 @@ fn art_part(fw: &Firmware) -> crate::illustration::Part {
 
 impl Studio {
     pub fn new(options: StudioOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("type a key or a behavior: esc, mt, mo …"));
+        let search = cx.new(|cx| InputState::new(window, cx));
         let command = cx.new(|cx| InputState::new(window, cx));
         let focus = cx.focus_handle();
 
@@ -351,7 +353,7 @@ impl Studio {
         if self.capturing {
             window.focus(&self.focus, cx);
         } else if self.editor.is_some() {
-            self.search.update(cx, |s, cx| s.focus(window, cx));
+            self.focus_key_editor(window, cx);
         } else if self.line.is_some() {
             self.command.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -469,6 +471,7 @@ impl Studio {
 
     fn select_key(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = Some(index);
+        self.editor = None;
         self.capturing = false;
         if let Some(tour) = &mut self.tour {
             tour.picked = true;
@@ -693,7 +696,7 @@ impl Studio {
         window.open_dialog(cx, move |dialog, _, _| {
             let choose = |id: &'static str, choice: CloseChoice| {
                 let view = view.clone();
-                Button::new(id).on_click(move |_, window, cx| {
+                tui::button(id).on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| this.close_choice(choice, window, cx)).ok();
                 })
             };
@@ -749,8 +752,9 @@ impl Studio {
     }
 
     fn select_layer(&mut self, layer: usize, cx: &mut Context<Self>) {
-        if layer < self.keymap.layers().len() {
+        if layer != self.layer && layer < self.keymap.layers().len() {
             self.layer = layer;
+            self.editor = None;
             cx.notify();
         }
     }
@@ -930,14 +934,14 @@ impl Studio {
             .child(div().flex_1().text_sm().text_color(color(theme::AMBER)).child(message))
             .when(readable, |bar| {
                 bar.child(
-                    Button::new("conflict-theirs")
+                    tui::button("conflict-theirs")
                         .compact()
                         .label("Load the file's version")
                         .on_click(cx.listener(|this, _, _, cx| this.resolve_conflict(true, cx))),
                 )
             })
             .child(
-                Button::new("conflict-mine")
+                tui::button("conflict-mine")
                     .compact()
                     .label("Keep the editor's version")
                     .on_click(cx.listener(|this, _, _, cx| this.resolve_conflict(false, cx))),
@@ -961,7 +965,6 @@ impl Render for Studio {
         let left = self.render_left(text, cx);
         let keymap = self.render_keymap_pane(window, cx);
         let history = self.history_open.then(|| self.render_history(cx));
-        let editor = self.render_editor(cx);
         let completions = self.render_completions(cx);
         let hints = self.render_hint_bar(text, cx);
         let update = self.render_update_screen(cx);
@@ -974,8 +977,7 @@ impl Render for Studio {
             .child(status_line)
             .children(conflict)
             .child(
-                // Everything between the status line and the hints: the update
-                // screen and the key editor cover this, not the window's top.
+                // The update screen covers the workspace below the title bar.
                 h_flex()
                     .relative()
                     .flex_1()
@@ -990,7 +992,6 @@ impl Render for Studio {
                     .child(v_flex().flex_1().min_w_0().h_full().child(keymap))
                     .children(history)
                     .children(completions)
-                    .children(editor)
                     .children(update),
             )
             .child(hints)

@@ -1,7 +1,7 @@
 //! The bundled shape gallery shown during keyboard setup.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,7 +14,7 @@ use super::{Page, Step, Welcome, centered};
 use crate::keyboard::{KEY_GAP, KeyboardTransform, fill_polygon, key_outline};
 use crate::settings::{LayoutChoice, Settings};
 use crate::theme::{self, color};
-use crate::tui::{self, focused_pane, pane};
+use crate::tui::{self, pane};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Shape {
@@ -244,7 +244,7 @@ impl Welcome {
             .justify_end()
             .gap_2()
             .child(
-                Button::new("layout-file")
+                tui::button("layout-file")
                     .ghost()
                     .small()
                     .label("Open a layout file…")
@@ -261,13 +261,13 @@ impl Welcome {
             .px_5()
             .py_4()
             .gap_3()
-            .child(Input::new(&self.gallery.search))
+            .child(tui::input(&self.gallery.search))
             .child(results)
             .when_some(self.message.clone(), |d, message| {
                 d.child(div().text_sm().text_color(color(theme::RED)).child(message))
             })
             .child(buttons);
-        centered(focused_pane(format!("Setup · {} of 3", Step::Gallery.number()), theme::GREEN, body)
+        centered(pane(format!("Setup · {} of 3", Step::Gallery.number()), theme::GREEN, body)
             .w(px(806.)).max_w(relative(0.96)))
     }
 
@@ -299,7 +299,7 @@ impl Welcome {
                     cards = if compatible {
                         let id = SharedString::from(format!("{}:{}", shape.board, shape.layout.name));
                         cards.child(cell.child(
-                            Button::new(id)
+                            tui::button(id)
                                 .text()
                                 .w_full()
                                 .tab_stop(false)

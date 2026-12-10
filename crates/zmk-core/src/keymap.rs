@@ -17,6 +17,7 @@ pub struct Keymap {
     layers: Vec<Layer>,
     combos: Vec<Combo>,
     macros: Vec<String>,
+    local_behaviors: Vec<(String, usize)>,
 }
 
 /// Keys pressed together to do something else (`compatible = "zmk,combos"`).
@@ -243,7 +244,7 @@ impl Keymap {
         }
 
         let (combos, macros) = collect_extras(root, source);
-        Ok(Keymap { source: source.to_string(), layers, combos, macros })
+        Ok(Keymap { source: source.to_string(), layers, combos, macros, local_behaviors: defs.cells })
     }
 
     /// The combos, in source order.
@@ -254,6 +255,11 @@ impl Keymap {
     /// The names of the macros the file defines, in source order.
     pub fn macros(&self) -> &[String] {
         &self.macros
+    }
+
+    /// Behavior labels and their declared parameter counts in this file.
+    pub fn local_behaviors(&self) -> &[(String, usize)] {
+        &self.local_behaviors
     }
 
     /// Add a layer called `display_name` after the last one, with every key

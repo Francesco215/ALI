@@ -119,8 +119,10 @@ pub fn install(cx: &mut App) {
         "mode": "dark",
         "font.size": 14,
         "mono_font.size": 13,
-        "radius": 6,
-        "radius.lg": 8,
+        "radius": 0,
+        "radius.lg": 0,
+        "window.radius": 0,
+        "shadow": false,
         "colors": colors,
     });
     if has_font {
@@ -134,4 +136,5 @@ pub fn install(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::global_mut(cx).dark_theme = config;
     Theme::change(ThemeMode::Dark, None, cx);
+    Theme::global_mut(cx).focus_ring = false;
 }
