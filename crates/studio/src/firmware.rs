@@ -258,18 +258,6 @@ impl Firmware {
         git::log(&repo.root, Some(&self.keymap), 1).ok()?.into_iter().next().map(|c| c.short)
     }
 
-    pub fn history(&self, limit: usize) -> Vec<Commit> {
-        match &self.repo {
-            Some(repo) if self.git => git::log(&repo.root, Some(&self.keymap), limit).unwrap_or_default(),
-            _ => Vec::new(),
-        }
-    }
-
-    pub fn file_at(&self, commit: &str) -> Result<String, Error> {
-        let repo = self.repo.as_ref().ok_or_else(|| Error::new("not in a config repo"))?;
-        git::show_file(&repo.root, commit, &self.keymap)
-    }
-
     /// The keymap was saved as `source`: build it (now, or after the
     /// running build).
     pub fn saved(&mut self, source: String, commit: Option<String>) {
@@ -338,11 +326,6 @@ impl Firmware {
             self.rebuild_pending = Some((source, commit));
             self.start_setup();
         }
-    }
-
-    pub fn diff(&self, commit: &str) -> Result<Vec<String>, Error> {
-        let repo = self.repo.as_ref().ok_or_else(|| Error::new("not in a config repo"))?;
-        git::diff_lines(&repo.root, commit, &self.keymap)
     }
 
     pub fn start_setup(&mut self) {

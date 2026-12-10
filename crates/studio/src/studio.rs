@@ -6,8 +6,10 @@ mod assistant;
 mod configuration;
 mod editor;
 mod firmware_ui;
+mod history;
 mod key_editor;
 mod panes;
+mod repository;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -23,7 +25,7 @@ use gpui_kit::*;
 use zmk_core::keycodes::{KeycodeCatalog, Mods, keystroke_to_zmk};
 use zmk_core::keymap::{Binding, Keymap};
 use zmk_core::layout::PhysicalLayout;
-use zmk_firmware::git::Commit;
+use zmk_firmware::git::{self, InterruptedOperation};
 
 use crate::debug_state::DebugStateWriter;
 use crate::firmware::Firmware;
@@ -152,8 +154,13 @@ pub struct Studio {
     canvas_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     debug_state: Option<Rc<DebugStateWriter>>,
     fw: Firmware,
+    repository: Option<PathBuf>,
+    git_operation: Option<InterruptedOperation>,
+    git_details_copied: bool,
     history_open: bool,
-    history: Vec<Commit>,
+    history_focus: FocusHandle,
+    history_scroll: ScrollHandle,
+    history: Vec<history::HistoryRow>,
     history_selected: usize,
     history_diff: Vec<String>,
     _poll: Task<()>,
@@ -171,6 +178,7 @@ impl Studio {
         let search = cx.new(|cx| InputState::new(window, cx));
         let command = cx.new(|cx| InputState::new(window, cx));
         let focus = cx.focus_handle();
+        let history_focus = cx.focus_handle();
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe_in(&search, window, |this, state, event, _, cx| {
@@ -214,7 +222,9 @@ impl Studio {
         let saved_source = options.keymap.source().to_string();
         window.focus(&focus, cx);
         let mut fw = options.firmware.unwrap_or_else(|| Firmware::new(&options.path));
-        if options.start_setup && fw.available() && fw.readiness != zmk_firmware::toolchain::Readiness::Ready {
+        let repository = git::work_tree(&options.path);
+        let git_operation = repository.as_deref().and_then(|repo| git::interrupted_operation(repo).ok().flatten());
+        if git_operation.is_none() && options.start_setup && fw.available() && fw.readiness != zmk_firmware::toolchain::Readiness::Ready {
             fw.setup_and_build(saved_source.clone(), None);
         }
         let art = Rc::new(crate::illustration::Art::new(&options.layout, art_part(&fw)));
@@ -240,11 +250,12 @@ impl Studio {
             loop {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
                 let poll = this.update(cx, |this, cx| {
-                    this.poll_disk(cx);
-                    this.poll_firmware(cx);
                     if ticks % 14 == 0 {
+                        this.refresh_git_operation(cx);
                         this.poll_usb(cx);
                     }
+                    this.poll_disk(cx);
+                    this.poll_firmware(cx);
                 });
                 ticks = ticks.wrapping_add(1);
                 if poll.is_err() {
@@ -253,7 +264,7 @@ impl Studio {
             }
         });
 
-        Studio {
+        let mut studio = Studio {
             path: options.path,
             file_name,
             keyboard_name,
@@ -285,14 +296,23 @@ impl Studio {
             canvas_bounds: Rc::new(Cell::new(None)),
             debug_state: options.debug_state,
             fw,
+            repository,
+            git_operation,
+            git_details_copied: false,
             history_open: false,
+            history_focus,
+            history_scroll: ScrollHandle::new(),
             history: Vec::new(),
             history_selected: 0,
             history_diff: Vec::new(),
             _poll: poll,
             _layout_task: layout_task,
             _subscriptions: subscriptions,
+        };
+        if studio.git_operation.is_some() {
+            studio.open_history();
         }
+        studio
     }
 
     /// The keyboard's real layout arrived (downloaded in the background):
@@ -390,6 +410,9 @@ impl Studio {
     /// keymap. It is acted on once two polls read the same text, so a file
     /// caught half written is left alone.
     fn poll_disk(&mut self, cx: &mut Context<Self>) {
+        if self.git_operation.is_some() {
+            return;
+        }
         let Ok(disk) = std::fs::read_to_string(&self.path) else { return };
         if disk == self.saved_source {
             self.pending_disk = None;
@@ -403,6 +426,9 @@ impl Studio {
         }
         if self.pending_disk.as_ref() != Some(&disk) {
             self.pending_disk = Some(disk);
+            return;
+        }
+        if !self.repository_ready(cx) {
             return;
         }
         self.pending_disk = None;
@@ -620,6 +646,9 @@ impl Studio {
     /// Save, commit (with `message`, else a summary of the changed keys)
     /// and start a background build.
     fn save_with_message(&mut self, message: Option<String>, cx: &mut Context<Self>) -> bool {
+        if !self.repository_ready(cx) {
+            return false;
+        }
         let source = self.keymap.source().to_string();
         let message = message.unwrap_or_else(|| firmware_ui::change_summary(&self.saved_source, &self.keymap));
         // Never write over a change made by something else without asking.
@@ -705,7 +734,7 @@ impl Studio {
             }
         };
         let view = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        tui::open_dialog(window, cx, move |dialog, _, _| {
             let choose = |id: &'static str, choice: CloseChoice| {
                 let view = view.clone();
                 tui::button(id).on_click(move |_, window, cx| {
@@ -836,6 +865,15 @@ impl Studio {
             return true;
         }
 
+        if self.history_open && self.history_focus.is_focused(window) && !m.modified() {
+            match key {
+                "up" | "k" => self.move_history_selection(-1, cx),
+                "down" | "j" => self.move_history_selection(1, cx),
+                "escape" => self.toggle_history(window, cx),
+                _ => return false,
+            }
+            return true;
+        }
         if self.editor.is_some() {
             return self.editor_keystroke(keystroke, window, cx);
         }
@@ -899,6 +937,8 @@ impl Studio {
             Some("search")
         } else if self.command.read(cx).focus_handle(cx).contains_focused(window, cx) {
             Some("command")
+        } else if self.history_focus.contains_focused(window, cx) {
+            Some("history")
         } else if self.focus.is_focused(window) {
             Some("keyboard")
         } else {
@@ -978,15 +1018,14 @@ fn activity_time() -> String {
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.record_status();
-        let text = crate::tui::editor_text(window);
-        let status_line = self.render_status_line(text, cx);
-        let conflict = self.render_conflict(cx);
-        let left = self.render_left(text, cx);
+        let status_line = self.render_status_line(cx);
+        let conflict = if self.git_operation.is_none() { self.render_conflict(cx) } else { None };
+        let left = self.render_left(cx);
         let keymap = self.render_keymap_pane(window, cx);
         let history = self.history_open.then(|| self.render_history(cx));
         let configuration = self.render_configuration(window, cx);
         let completions = self.render_completions(cx);
-        let hints = self.render_hint_bar(text, cx);
+        let hints = self.render_hint_bar(cx);
         let update = self.render_update_screen(cx);
         v_flex()
             .size_full()
@@ -1004,10 +1043,10 @@ impl Render for Studio {
                     .min_h_0()
                     .w_full()
                     .items_stretch()
-                    .gap(text * 0.62)
-                    .px(text * 0.62)
-                    .pb(text * 0.44)
-                    .pt(text * 1.08)
+                    .gap_3()
+                    .px_3()
+                    .pb_2()
+                    .pt_4()
                     .child(left)
                     .child(v_flex().flex_1().min_w_0().h_full().child(keymap))
                     .children(history)

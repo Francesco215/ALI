@@ -3,9 +3,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{FocusTrapElement as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -15,6 +14,7 @@ use super::Studio;
 use crate::finder;
 use crate::keyboard::{KeyLabel, KeyboardPaint, KeyboardTransform, paint_keyboard};
 use crate::theme::{self, alpha, color};
+use crate::tui;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ActionSlot {
@@ -480,7 +480,7 @@ impl Studio {
 
     pub(super) fn render_configuration(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let editor = self.configuration.as_ref()?;
-        let action_editor = self.render_key_editor(crate::tui::editor_text(window), cx);
+        let action_editor = self.render_key_editor(cx);
         let picking_action = action_editor.is_some();
         let (body, remove, height) =
             match &editor.draft {
@@ -538,17 +538,17 @@ impl Studio {
                 .border_t_1()
                 .border_color(color(theme::BORDER))
                 .child(div().children(remove.map(|label| {
-                    Button::new("remove-setting").ghost().label(label).on_click(
+                    tui::button("remove-setting").ghost().label(label).on_click(
                         cx.listener(|this, _, window, cx| this.apply_configuration(true, window, cx)),
                     )
                 })))
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(Button::new("cancel-setting").ghost().label("Cancel").on_click(
+                        .child(tui::button("cancel-setting").ghost().label("Cancel").on_click(
                             cx.listener(|this, _, window, cx| this.close_configuration(window, cx)),
                         ))
-                        .child(Button::new("apply-setting").primary().label("Apply").on_click(
+                        .child(tui::button("apply-setting").primary().label("Apply").on_click(
                             cx.listener(|this, _, window, cx| this.apply_configuration(false, window, cx)),
                         )),
                 );
@@ -583,7 +583,7 @@ impl Studio {
                                 editor
                                     .name
                                     .as_ref()
-                                    .map(|input| setting_label("Name", Input::new(input).id("setting-name").aria_label("Name").small())),
+                                    .map(|input| setting_label("Name", tui::input(input).id("setting-name").aria_label("Name").small())),
                             )
                             .child(body),
                     ),
@@ -704,7 +704,7 @@ impl Studio {
             .unwrap_or_else(|| "Choose…".into());
         setting_label(
             label,
-            Button::new(label)
+            tui::button(label)
                 .outline()
                 .label(value)
                 .on_click(cx.listener(move |this, _, window, cx| this.open_action_picker(slot, window, cx))),
@@ -734,7 +734,7 @@ impl Studio {
         if matches!(definition.value(field), Some(Value::Unsupported)) {
             return source_setting(label).into_any_element();
         }
-        Checkbox::new(label)
+        tui::checkbox(label)
             .label(label)
             .checked(matches!(definition.value(field), Some(Value::Flag)))
             .on_click(cx.listener(move |this, checked: &bool, _, cx| {
@@ -780,7 +780,7 @@ impl Studio {
                 } else {
                     next.push(index.to_string());
                 }
-                Button::new((label, index))
+                tui::button((label, index))
                     .small()
                     .outline()
                     .selected(selected)
@@ -791,10 +791,7 @@ impl Studio {
             });
         let options = h_flex().gap_1().flex_wrap().children(buttons);
         setting_label(label, options).children((field == Field::Layers && values.is_empty()).then(|| {
-            div()
-                .text_xs()
-                .text_color(color(theme::TEXT_SOFT))
-                .child("All layers")
+            div().text_color(color(theme::TEXT_SOFT)).child("All layers")
         }))
     }
 
@@ -818,7 +815,7 @@ impl Studio {
                 .gap_1()
                 .flex_wrap()
                 .children(options.map(|(code, label)| {
-                    Button::new(code)
+                    tui::button(code)
                         .small()
                         .outline()
                         .selected(code == current)
@@ -912,7 +909,7 @@ impl Studio {
                             .size_full(),
                         ),
                 )
-                .child(setting_label("Key positions (from 0)", Input::new(input).id(field.name()).aria_label(field_label(field)).small())),
+                .child(setting_label("Key positions (from 0)", tui::input(input).id(field.name()).aria_label(field_label(field)).small())),
         )
     }
 
@@ -941,7 +938,7 @@ impl Studio {
                 .id(("macro-step", id))
                 .gap_1()
                 .child(
-                    Button::new(("edit-step", id))
+                    tui::button(("edit-step", id))
                         .outline()
                         .flex_1()
                         .min_w_0()
@@ -952,7 +949,7 @@ impl Studio {
                 )
                 .when(index > 0, |d| {
                     d.child(
-                        Button::new(("step-up", id))
+                        tui::button(("step-up", id))
                             .ghost()
                             .label("↑")
                             .accessibility_label("Move step up")
@@ -963,7 +960,7 @@ impl Studio {
                 })
                 .when(index + 1 < definition.bindings().len(), |d| {
                     d.child(
-                        Button::new(("step-down", id))
+                        tui::button(("step-down", id))
                             .ghost()
                             .label("↓")
                             .accessibility_label("Move step down")
@@ -973,7 +970,7 @@ impl Studio {
                     )
                 })
                 .child(
-                    Button::new(("remove-step", id))
+                    tui::button(("remove-step", id))
                         .ghost()
                         .label("×")
                         .accessibility_label("Remove step")
@@ -983,7 +980,7 @@ impl Studio {
         setting_label(
             "Steps",
             v_flex().gap_1().children(rows).child(
-                Button::new("add-step")
+                tui::button("add-step")
                     .outline()
                     .label("Add step…")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1022,7 +1019,7 @@ impl Studio {
 
 fn number_field(editor: &ConfigurationEditor, field: Field) -> Div {
     match editor.input(field) {
-        Some(input) => setting_label(field_label(field), Input::new(input).id(field.name()).aria_label(field_label(field)).small()),
+        Some(input) => setting_label(field_label(field), tui::input(input).id(field.name()).aria_label(field_label(field)).small()),
         None => source_setting(field_label(field)),
     }
 }

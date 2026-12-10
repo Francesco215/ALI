@@ -51,7 +51,7 @@ impl Studio {
         })).collect();
         let history = self.history_open.then(|| json!({
             "selected": self.history_selected,
-            "entries": self.history.iter().map(|entry| json!({
+            "entries": self.history.iter().map(|row| row.commit()).map(|entry| json!({
                 "commit": entry.short, "subject": entry.subject, "time": entry.time,
             })).collect::<Vec<_>>(),
             "diff": self.history_diff.iter().take(12).collect::<Vec<_>>(),
@@ -67,6 +67,9 @@ impl Studio {
             "settings_draft": self.configuration.as_ref().map(|editor| editor.assistant_context(self, window, cx)),
             "unsaved_changes": ui.dirty, "can_undo": !self.undo.is_empty(),
             "history": history, "history_open": ui.history_open,
+            "git_operation": self.git_operation.as_ref().map(|operation| json!({
+                "repository": self.repository, "operation": operation.operation(), "conflicted_files": operation.files(),
+            })),
             "firmware": ui.firmware, "keyboard_connected": self.plugged,
             "auto_build": self.fw.auto_build, "auto_commit": self.fw.auto_commit,
             "tour_open": self.tour.is_some(), "assistant_setup": ui.assistant, "status": ui.status,

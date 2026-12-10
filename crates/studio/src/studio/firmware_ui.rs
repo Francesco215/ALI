@@ -4,13 +4,14 @@
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use zmk_core::keymap::Keymap;
 use zmk_firmware::toolchain::Readiness;
 
-use super::{Studio, UndoEntry};
+use super::Studio;
+use super::repository::RepositorySettings;
 use crate::firmware::{Access, BuildState, FlashState, PillKind, SetupState, Wait, ago};
 use crate::illustration::{self, Scene};
 use crate::settings::Settings;
@@ -124,6 +125,9 @@ impl Studio {
 
     /// Save if needed, then build (if needed) and flash the keymap's half.
     pub(super) fn flash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.repository_ready(cx) {
+            return;
+        }
         if self.fw.unavailable.is_some() {
             self.open_not_a_config_dialog(window, cx);
             return;
@@ -151,7 +155,7 @@ impl Studio {
     fn open_not_a_config_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         let file = self.file_name.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        tui::open_dialog(window, cx, move |dialog, _, cx| {
             let muted = cx.theme().muted_foreground;
             let choose = view.clone();
             let cancel = view.clone();
@@ -189,7 +193,7 @@ impl Studio {
         let repo = self.fw.repo.as_ref().map(|r| tilde(&r.root)).unwrap_or_default();
         let home = tilde(&self.fw.toolchain.home);
         let outdated = self.fw.readiness == Readiness::Outdated;
-        window.open_dialog(cx, move |dialog, _, cx| {
+        tui::open_dialog(window, cx, move |dialog, _, cx| {
             let muted = cx.theme().muted_foreground;
             let go = view.clone();
             let cancel = view.clone();
@@ -226,6 +230,10 @@ impl Studio {
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     go.update(cx, |this, cx| {
+                                        if !this.repository_ready(cx) {
+                                            this.focus_editor(window, cx);
+                                            return;
+                                        }
                                         let (source, commit) = (this.saved_source.clone(), this.saved_commit());
                                         if then_flash {
                                             if let Some(tour) = &mut this.tour {
@@ -247,25 +255,24 @@ impl Studio {
     }
 
     fn open_error_dialog(&mut self, title: &'static str, details: String, window: &mut Window, cx: &mut Context<Self>) {
-        window.open_dialog(cx, move |dialog, _, cx| {
+        tui::open_dialog(window, cx, move |dialog, window, cx| {
             let mono = cx.theme().mono_font_family.clone();
-            dialog.title(tui::screen_text(title)).w(px(760.)).child(
+            dialog.title(tui::screen_text(title)).w(rems(47.5).to_pixels(window.rem_size())).child(
                 div()
                     .id("error-details")
                     .max_h(px(420.))
                     .overflow_y_scroll()
                     .font_family(mono)
-                    .text_xs()
                     .whitespace_normal()
                     .child(tui::screen_text(details.clone())),
             )
         });
     }
 
-    pub(super) fn render_firmware_status(&self, size: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_firmware_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.fw.repo.is_none() {
             return Some(
-                crate::tui::text_action("standalone-keymap", "Standalone keymap", size, theme::TEXT_SOFT)
+                tui::text_action("standalone-keymap", "Standalone keymap", theme::TEXT_SOFT)
                     .tooltip("Open a keyboard config to send updates")
                     .on_click(cx.listener(|this, _, window, cx| this.open_not_a_config_dialog(window, cx)))
                     .into_any_element(),
@@ -293,11 +300,11 @@ impl Studio {
             .test_support()
             .flex_shrink_1()
             .min_w_0()
-            .h(px(22.))
-            .px(px(10.))
-            .gap(px(8.))
+            .h_6()
+            .px_2()
+            .gap_2()
             .items_center()
-            .text_size(size)
+            .text_xs()
             .child(marker)
             .child(div().min_w_0().truncate().child(text))
             .when(clickable, |d| {
@@ -588,7 +595,7 @@ impl Studio {
             .overflow_y_scroll()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_none().text_xl().font_weight(FontWeight::BOLD).text_center().child(tui::screen_text(title)))
+            .child(tui::page_heading(title).flex_none().text_center())
             .child(div().max_w(px(560.)).text_sm().text_color(color(theme::TEXT_SOFT)).text_center().child(tui::screen_text(body)))
             .when_some(progress, |d, pct| {
                 d.child(
@@ -601,15 +608,15 @@ impl Studio {
                 )
             })
             .when_some(note, |d, n| {
-                d.child(div().max_w(px(560.)).text_xs().text_color(color(theme::TEXT_DIM)).text_center().child(tui::screen_text(n)))
+                d.child(div().max_w(rems(35.)).text_sm().text_color(color(theme::TEXT_SOFT)).text_center().child(tui::screen_text(n)))
             })
             .when_some(access_row, |d, row| d.child(div().w(px(520.)).child(row)))
             .when(by_hand, |d| {
                 d.child(
                     div()
-                        .max_w(px(560.))
-                        .pt(px(6.))
-                        .text_xs()
+                        .max_w(rems(35.))
+                        .pt_1p5()
+                        .text_sm()
                         .text_center()
                         .text_color(color(theme::TEXT_DIM))
                         .child(
@@ -649,10 +656,9 @@ impl Studio {
         let log = self.log.iter().rev().take(5).rev().map(|(time, text)| {
             h_flex()
                 .flex_none()
-                .gap(px(10.))
-                .text_xs()
-                .line_height(px(20.))
-                .child(div().flex_none().text_color(color(theme::TEXT_DIM)).child(time.clone()))
+                .gap_2()
+                .line_height(rems(1.25))
+                .child(div().flex_none().text_xs().text_color(color(theme::TEXT_DIM)).child(time.clone()))
                 .child(div().flex_1().min_w_0().truncate().child(text.clone()))
         });
         Some(
@@ -701,19 +707,20 @@ impl Studio {
 
     pub(super) fn open_keyboard_details(&self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let dialog = dialog.title(tui::screen_text("Keyboard details")).w(px(560.));
+        let repository = self.repository.as_ref().map(|repo| (repo.clone(), RepositorySettings::new(repo, window, cx)));
+        tui::open_dialog(window, cx, move |dialog, window, cx| {
+            let dialog = dialog.title(tui::screen_text("Keyboard details")).w(rems(35.).to_pixels(window.rem_size()));
             let Some(editor) = view.upgrade() else { return dialog };
-            dialog.child(editor.read(cx).render_keyboard_details(&view))
+            dialog.child(editor.read(cx).render_keyboard_details(&view)
+                .when_some(repository.as_ref(), |body, (repo, settings)| body.child(settings.render(repo))))
         });
     }
 
     fn render_keyboard_details(&self, view: &WeakEntity<Self>) -> Div {
         let row = |label: &'static str, value: String| {
             h_flex()
-                .gap(px(8.))
-                .text_xs()
-                .child(div().w(px(72.)).flex_none().text_color(color(theme::TEXT_DIM)).child(label))
+                .gap_2()
+                .child(div().w_24().flex_none().whitespace_nowrap().text_color(color(theme::TEXT_DIM)).child(label))
                 .child(div().flex_1().min_w_0().child(value))
         };
         let mut section = v_flex().w_full().gap_2();
@@ -765,211 +772,5 @@ impl Studio {
             );
         }
         section
-    }
-
-    pub(super) fn toggle_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.history_open = !self.history_open;
-        if self.history_open {
-            self.history_selected = 0;
-            self.reload_history();
-        } else {
-            self.focus_editor(window, cx);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn reload_history(&mut self) {
-        self.history = self.fw.history(50);
-        self.history_selected = self.history_selected.min(self.history.len().saturating_sub(1));
-        self.history_diff = self
-            .history
-            .get(self.history_selected)
-            .and_then(|c| self.fw.diff(&c.hash).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|line| {
-                // "-   &kp A    &kp B" → "- &kp A &kp B": the columns don't fit the panel anyway.
-                let (sign, rest) = line.split_at(1);
-                format!("{sign} {}", rest.split_whitespace().collect::<Vec<_>>().join(" "))
-            })
-            .collect();
-    }
-
-    /// Load commit `ix`'s keymap into the editor (an undoable, unsaved edit).
-    fn restore(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
-        let commit = self.history.get(ix)?.clone();
-        let loaded = self.fw.file_at(&commit.hash).and_then(|s| {
-            Keymap::parse(&s).map_err(|e| zmk_firmware::Error::new(e.message))
-        });
-        match loaded {
-            Ok(keymap) => {
-                if keymap.source() != self.keymap.source() {
-                    self.undo.push(UndoEntry {
-                        source: self.keymap.source().to_string(),
-                        layer: self.layer,
-                        key: Some(self.selected.unwrap_or(0)),
-                    });
-                    self.keymap = keymap;
-                    if self.layer >= self.keymap.layers().len() {
-                        self.layer = 0;
-                    }
-                    self.editor = None;
-                    self.focus_editor(window, cx);
-                }
-                self.status = format!("Restored {} (\"{}\"): save to keep it", commit.short, commit.subject);
-                cx.notify();
-                Some(format!("Restore {}: {}", commit.short, commit.subject))
-            }
-            Err(e) => {
-                self.status = format!("Cannot restore {}: {e}", commit.short);
-                cx.notify();
-                None
-            }
-        }
-    }
-
-    pub(super) fn render_history(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on_kb = self.fw.on_keyboard.as_ref().and_then(|f| f.commit.clone());
-        let built = match &self.fw.build {
-            BuildState::Done { commit, .. } => commit.clone(),
-            _ => None,
-        };
-        let rows = self.history.iter().enumerate().map(|(ix, c)| {
-            let selected = ix == self.history_selected;
-            let badge = |text: &'static str, badge_color: u32| {
-                div()
-                    .px_2()
-                    .bg(theme::alpha(badge_color, 0.18))
-                    .text_color(color(badge_color))
-                    .child(text)
-            };
-            v_flex()
-                .id(("history", ix))
-                .role(Role::Button)
-                .aria_label(format!("{} · {}", c.short, c.subject))
-                .aria_selected(selected)
-                .test_support()
-                .w_full()
-                .flex_none()
-                .gap(px(2.))
-                .px(px(10.))
-                .py(px(5.))
-                .cursor_pointer()
-                .when(selected, |d| d.bg(color(theme::BG_HIGHLIGHT)))
-                .when(!selected, |d| d.hover(|s| s.bg(color(theme::SURFACE))))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(div().flex_1().min_w_0().truncate().text_sm().child(c.subject.clone()))
-                        .child(div().flex_none().text_xs().text_color(color(theme::TEXT_DIM)).child(ago(c.time))),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .text_xs()
-                        .child(div().text_color(color(theme::TEXT_DIM)).child(c.short.clone()))
-                        .when(on_kb.as_deref() == Some(c.short.as_str()), |d| {
-                            d.child(badge("on keyboard", theme::GREEN))
-                        })
-                        .when(built.as_deref() == Some(c.short.as_str()), |d| d.child(badge("built", theme::BLUE))),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.history_selected = ix;
-                    this.reload_history();
-                    cx.notify();
-                }))
-        });
-        let diff = self.history_diff.iter().take(12).map(|line| {
-            let tone = if line.starts_with('-') { theme::RED } else { theme::GREEN };
-            div()
-                .px_2()
-                .bg(theme::alpha(tone, 0.12))
-                .text_color(color(tone))
-                .text_xs()
-                .truncate()
-                .child(line.clone())
-        });
-        let has_selection = !self.history.is_empty();
-        let body = v_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .pt(px(14.))
-            .pb(px(10.))
-            .px(px(8.))
-            .gap(px(8.))
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .px(px(4.))
-                    .child(div().flex_1().min_w_0().text_xs().text_color(color(theme::TEXT_DIM)).child(
-                        if self.fw.git {
-                            "Every save, kept on this computer. Nothing is pushed."
-                        } else {
-                            "The keymap is not in a git repository, so there is no history."
-                        },
-                    ))
-                    .child(
-                        tui::button("history-close")
-                            .xsmall()
-                            .ghost()
-                            .icon(IconName::Close)
-                            .tooltip("Close (Ctrl+H)")
-                            .on_click(cx.listener(|this, _, window, cx| this.toggle_history(window, cx))),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .id("history-list")
-                    .role(Role::Region)
-                    .aria_label("Saved versions")
-                    .test_support()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(1.))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
-            .when(has_selection, |d| {
-                d.child(
-                    v_flex()
-                        .flex_none()
-                        .gap(px(6.))
-                        .p(px(8.))
-                        .border_1()
-                        .border_color(color(theme::BORDER))
-                        .child(v_flex().children(diff))
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    tui::button("history-restore")
-                                        .small()
-                                        .flex_1()
-                                        .label("Restore")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.restore(this.history_selected, window, cx);
-                                        })),
-                                )
-                                .child(
-                                    tui::button("history-flash")
-                                        .small()
-                                        .primary()
-                                        .flex_1()
-                                        .label("Put on Keyboard")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            if let Some(message) = this.restore(this.history_selected, window, cx) {
-                                                if this.dirty() && !this.save_with_message(Some(message), cx) {
-                                                    return;
-                                                }
-                                                this.flash(window, cx);
-                                            }
-                                        })),
-                                ),
-                        ),
-                )
-            });
-        pane("History", theme::PURPLE, body).w(px(330.)).flex_none().h_full().min_h_0().into_any_element()
     }
 }

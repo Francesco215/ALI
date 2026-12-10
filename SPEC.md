@@ -248,6 +248,12 @@ checkboxes and dialogs match. Inputs use a baseline and a caret. Keyboard
 focus underlines the labels of buttons and checkboxes. The keyboard is drawn
 as physical keycaps.
 
+All app screens, menus, forms, and dialogs use the theme's shared rem scale.
+At the default 16 px base, page headings use 20 px, dialog and form titles
+use 16 px, and pane titles, body text, and controls use 14 px. Shortcuts and
+secondary metadata use 12 px. Resizing changes how much content fits on
+screen. The text sizes stay steady.
+
 - **Start**: an explicit keymap opens directly (and must load). Without one
   the app reopens the last keymap (`$XDG_CONFIG_HOME/zmk-keymap-studio/settings.json`,
   which also keeps the two firmware checkboxes and chosen layout files). If
@@ -311,8 +317,8 @@ as physical keycaps.
   Click a layer or press `0`–`9` to switch, and use **+ add a layer** to
   add one. **Combos**, **Macros**, **Layer rules** and **Hold-taps** sit beneath
   Layers. Click a row to edit it or use the Add button.
-  The editor uses square pane borders and scales its labels with window
-  width. The keyboard fills the main pane and stays in place on selection.
+  The keyboard fills the main pane and stays in place on selection. Keycap
+  legends scale with the drawing.
   Right-click a key to see what it does, review its binding and parameters,
   **Edit**, or **Press a key**.
 - **Footer**: Normal mode shows clickable Find, Command, Undo and Help
@@ -483,11 +489,23 @@ Update Keyboard explains that and offers **Choose Keyboard…**.
   known to match; the download page shows the half with the arrow.
 - **What is on the keyboard** (commit, target, time) is remembered per repo in
   `$ZMK_STUDIO_HOME/state.json`.
-- **History** (Ctrl+H, `:history`) is a pane on the right: the keymap's
-  commits with "on keyboard" / "built" badges, the selected commit's changed
-  lines, and **Restore** (loads it as an undoable unsaved edit) / **Put on
-  Keyboard** (restore, save as `Restore <hash>: <subject>`, update). Saves
-  that add or rename a layer say so in the commit message.
+- **History** (Ctrl+H, `:history`) draws the current branch's keymap history
+  in the right pane. A narrow graph follows the commits, including branches
+  that touched the keymap and were merged. Click a row or use ↑/↓ (or j/k)
+  while the pane has focus. The selected row opens inline with the hash,
+  "on keyboard" or "built" status, changed lines and **Restore** (loads it as
+  an undoable unsaved edit). In a keyboard config, **Put on Keyboard** restores,
+  saves as `Restore <hash>: <subject>` and updates the keyboard. Escape closes
+  the pane. Saves that add or rename a layer say so in the commit message.
+- **Keyboard** details show the GitHub repository when the work tree has a
+  GitHub remote. **Connect to GitHub** adds a remote for an existing GitHub
+  repository. Saving remains local.
+- A Git conflict or unfinished merge operation pauses saving and keyboard
+  updates and opens History. The notice suggests using the MCP to let an
+  agent fix the merge conflict and offers **Copy Details** and **Open
+  Repository**.
+  When opening a conflicted keymap, ALI can show the last committed version
+  while the operation is in progress.
 
 ### Debug state (for automated checks)
 

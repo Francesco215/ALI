@@ -213,7 +213,8 @@ impl Welcome {
             1 => "1 matching shape".into(),
             n => format!("{n} matching shapes"),
         };
-        let heading = |label: String| div().flex_none().text_xs().text_color(color(theme::TEXT_SOFT)).child(label);
+        let heading = |label: String| div().flex_none().font_weight(FontWeight::SEMIBOLD)
+            .text_color(color(theme::TEXT_SOFT)).child(label);
         let results = v_flex()
             .id("shape-results")
             .w_full()
@@ -268,7 +269,7 @@ impl Welcome {
             })
             .child(buttons);
         centered(pane(format!("Setup · {} of 3", Step::Gallery.number()), theme::GREEN, body)
-            .w(px(806.)).max_w(relative(0.96)))
+            .w(rems(50.375)).max_w(relative(0.96)))
     }
 
     fn gallery_rows(&self, shapes: &[Shape], columns: usize, compatible: bool, cx: &mut Context<Self>) -> Vec<Div> {
@@ -294,7 +295,7 @@ impl Welcome {
                             d.child(div().text_xs().text_right().text_color(color(theme::TEXT_DIM))
                                 .child(format!("{} keys", shape.layout.keys.len())))
                         });
-                    let card = div().w_full().pt(px(9.)).child(pane(name.clone(), tone, content));
+                    let card = div().w_full().pt_2p5().child(pane(name.clone(), tone, content));
                     let cell = div().flex_1().min_w_0();
                     cards = if compatible {
                         let id = SharedString::from(format!("{}:{}", shape.board, shape.layout.name));

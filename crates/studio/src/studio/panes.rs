@@ -18,7 +18,7 @@ use crate::theme::{self, color};
 use crate::tui::{self, editor_pane};
 
 impl Studio {
-    pub(super) fn render_status_line(&self, text: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_status_line(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         let file = if self.keyboard_name == self.file_name {
             self.file_name.clone()
@@ -29,12 +29,12 @@ impl Studio {
             .flex_1()
             .min_w_0()
             .h_full()
-            .pr(text * 0.6)
-            .gap(text * 0.66)
+            .pr_3()
+            .gap_3()
             .items_center()
             .border_b_2()
             .border_color(color(theme::SURFACE))
-            .child(tui::mode_badge(self.mode()).text_size(text).px(text * 0.74))
+            .child(tui::mode_badge(self.mode()))
             .child(
                 h_flex()
                     .id("keyboard-name")
@@ -44,8 +44,8 @@ impl Studio {
                     .h_full()
                     .min_w_0()
                     .gap_2()
-                    .px(text * 0.28)
-                    .text_size(text)
+                    .px_1()
+                    .text_base()
                     .cursor_pointer()
                     .hover(|s| s.bg(color(theme::BG_HIGHLIGHT)))
                     .child(div().min_w_0().truncate().child(file))
@@ -78,20 +78,23 @@ impl Studio {
             .child(
                 h_flex()
                     .flex_none()
-                    .gap(text * 1.14)
-                    .pl(text)
+                    .gap_4()
+                    .pl_3()
                     .border_l_2()
                     .border_color(color(theme::BORDER))
                     .child(
-                        tui::text_action("history", "History", text * 0.91, theme::TEXT_SOFT)
+                        tui::text_action("history", "History", theme::TEXT_SOFT)
                             .disabled(self.configuration.is_some())
                             .when(self.history_open, |b| b.selected(true))
                             .tooltip("History (Ctrl+H)")
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_history(window, cx))),
                     )
                     .child(
-                        tui::text_action("save", "Save", text * 0.91, theme::TEXT_SOFT)
-                            .disabled(self.configuration.is_some())
+                        tui::text_action(
+                            "save", "Save",
+                            if self.git_operation.is_some() { theme::TEXT_DIM } else { theme::TEXT_SOFT },
+                        )
+                            .disabled(self.git_operation.is_some() || self.configuration.is_some())
                             .tooltip("Save (Ctrl+S, or :w)")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save(cx);
@@ -99,8 +102,11 @@ impl Studio {
                             })),
                     )
                     .child(
-                        tui::text_action("flash", "Update Keyboard", text * 0.91, theme::GREEN)
-                            .disabled(self.configuration.is_some())
+                        tui::text_action(
+                            "flash", "Update Keyboard",
+                            if self.git_operation.is_some() { theme::TEXT_DIM } else { theme::GREEN },
+                        )
+                            .disabled(self.git_operation.is_some() || self.configuration.is_some())
                             .tooltip("Put this keymap on the keyboard, saving it first (Ctrl+U, or :flash)")
                             .on_click(cx.listener(|this, _, window, cx| this.flash(window, cx))),
                     ),
@@ -108,7 +114,7 @@ impl Studio {
         // TitleBar adds the window buttons when the window draws its own
         // decorations, and lets the bar drag and double-click-maximise the window.
         TitleBar::new()
-            .h(text * 2.26)
+            .h(tui::STATUS_HEIGHT)
             .pl_0()
             .on_close_window(move |_, window, cx| {
                 view.update(cx, |this, cx| this.request_close(window, cx)).ok();
@@ -117,7 +123,7 @@ impl Studio {
             .into_any_element()
     }
 
-    pub(super) fn render_left(&self, text: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_left(&self, cx: &mut Context<Self>) -> AnyElement {
         let layers = self.keymap.layers().iter().enumerate().map(|(i, layer)| {
             let current = i == self.layer;
             h_flex()
@@ -127,29 +133,29 @@ impl Studio {
                 .aria_selected(current)
                 .test_support()
                 .w_full()
-                .gap(text * 0.56)
-                .px(text * 0.34)
-                .h(text * 1.72)
+                .gap_2()
+                .px_1p5()
+                .h_7()
                 .cursor_pointer()
                 .when(current, |d| d.bg(color(theme::BG_HIGHLIGHT)).text_color(color(theme::TEXT)))
                 .when(!current, |d| d.text_color(color(theme::TEXT_SOFT)).hover(|s| s.bg(color(theme::SURFACE))))
-                .child(div().w(text * 0.68).flex_none().child(if current { "▸" } else { "" }))
+                .child(div().w_3().flex_none().child(if current { "▸" } else { "" }))
                 .child(div().flex_1().min_w_0().truncate().child(format!("{i} {}", layer.title())))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_layer(i, cx);
                     this.focus_editor(window, cx);
                 }))
         });
-        let body = || v_flex().w_full().pt(text * 0.78).pb(text * 0.47).px(text * 0.41).text_size(text);
+        let body = || v_flex().w_full().pt_3().pb_2().px_2().text_sm();
         let layers_body = body().children(layers).child(
             div()
                 .id("new-layer")
                 .role(Role::Button)
                 .aria_label("Add a layer")
                 .test_support()
-                .px(text * 0.34)
-                .pt(text * 0.69)
-                .pb(text * 0.18)
+                .px_1p5()
+                .pt_2()
+                .pb_1()
                 .text_color(color(theme::TEXT_SOFT))
                 .cursor_pointer()
                 .hover(|s| s.text_color(color(theme::TEXT)))
@@ -162,17 +168,17 @@ impl Studio {
             .aria_label("Layers and settings")
             .test_support()
             .w(relative(0.18))
-            .min_w(px(148.))
-            .max_w(px(250.))
+            .min_w(rems(9.25))
+            .max_w(rems(15.625))
             .flex_none()
             .h_full()
             .min_h_0()
             .overflow_y_scroll()
-            .gap(text * 1.18)
+            .gap_4()
             // Room for the first pane's title, which sits on its border.
-            .pt(text)
-            .mt(-text)
-            .child(editor_pane("Layers", theme::GREEN, text, layers_body).flex_none())
+            .pt_3()
+            .mt(rems(-0.75))
+            .child(editor_pane("Layers", theme::GREEN, layers_body).flex_none())
             .children([
                 (DefinitionKind::Combo, "Combos", "Add combo", theme::AMBER),
                 (DefinitionKind::Macro, "Macros", "Add macro", theme::PURPLE),
@@ -190,16 +196,16 @@ impl Studio {
                         };
                         Some(tui::button((title, id)).ghost().w_full().justify_start()
                             .accessibility_label(tooltip.clone())
-                            .child(div().text_size(text * 0.79).min_w_0().truncate().child(label))
+                            .child(div().min_w_0().truncate().child(label))
                             .tooltip(tooltip)
                             .on_click(cx.listener(move |this, _, window, cx| this.edit_definition(kind, Some(id), window, cx))))
                     });
                 let section = body().children(rows).child(
                     tui::button(add).ghost().justify_start().accessibility_label(add)
-                        .child(div().text_size(text * 0.79).text_color(color(theme::TEXT_SOFT)).child(add))
+                        .child(div().text_color(color(theme::TEXT_SOFT)).child(add))
                         .on_click(cx.listener(move |this, _, window, cx| this.edit_definition(kind, None, window, cx))),
                 );
-                editor_pane(title, accent, text, section).flex_none()
+                editor_pane(title, accent, section).flex_none()
             }))
             .into_any_element()
     }
@@ -248,7 +254,7 @@ impl Studio {
                 .child(div().text_sm().child(instruction))
                 .child(
                     tui::button("tour-end")
-                        .xsmall()
+                        .small()
                         .ghost()
                         .when(finished, |b| b.primary())
                         .label(if finished { "Done" } else { "Skip" })
@@ -376,8 +382,7 @@ impl Studio {
     pub(super) fn render_keymap_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tour = self.render_tour(cx);
         let keyboard = self.render_keyboard(window, cx);
-        let text = tui::editor_text(window);
-        let editor = self.configuration.is_none().then(|| self.render_key_editor(text, cx)).flatten();
+        let editor = self.configuration.is_none().then(|| self.render_key_editor(cx)).flatten();
         let body = v_flex()
             .flex_1()
             .min_h_0()
@@ -395,7 +400,7 @@ impl Studio {
                         .on_click(cx.listener(move |this, _, window, cx| this.edit_knob(index, window, cx)))
                 })))
             });
-        editor_pane("Keymap", theme::BLUE, text, body)
+        editor_pane("Keymap", theme::BLUE, body)
             .flex_1().min_h(px(120.)).w_full().into_any_element()
     }
 
@@ -405,7 +410,7 @@ impl Studio {
         let words = binding.as_ref().map(|b| finder::describe(b, &self.layer_names(), &self.catalog))
             .unwrap_or_else(|| "No binding".into());
         let view = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        tui::open_dialog(window, cx, move |dialog, _, _| {
             let edit = view.clone();
             let capture = view.clone();
             let close = view.clone();
@@ -445,20 +450,20 @@ impl Studio {
 
     pub(super) fn open_activity(&self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let dialog = dialog.title(tui::screen_text("Activity")).w(px(680.));
+        tui::open_dialog(window, cx, move |dialog, window, cx| {
+            let dialog = dialog.title(tui::screen_text("Activity")).w(rems(42.5).to_pixels(window.rem_size()));
             let Some(view) = view.upgrade() else { return dialog };
             let entries = view.read(cx).log.iter().rev().map(|(time, text)| {
                 h_flex()
                     .flex_none()
                     .items_start()
                     .gap_3()
-                    .child(div().flex_none().text_color(color(theme::TEXT_DIM)).child(tui::screen_text(time.clone())))
+                    .child(div().flex_none().text_xs().text_color(color(theme::TEXT_DIM)).child(tui::screen_text(time.clone())))
                     .child(div().flex_1().min_w_0().child(tui::screen_text(text.clone())))
             });
             dialog.child(
                 v_flex().id("activity-log").role(Role::Region).aria_label("Activity log").test_support()
-                    .max_h(px(320.)).overflow_y_scroll().gap_1().text_sm().children(entries),
+                    .max_h(rems(20.)).overflow_y_scroll().gap_1().children(entries),
             )
         });
     }
