@@ -107,7 +107,7 @@ export function drawPCB(c, side) {
     }
   }
   for (const k of half) {
-    c.strokeStyle = k.thumb ? '#9c91d4' : '#60a3b5'
+    c.strokeStyle = k.thumb ? '#7aa2f7' : '#60a3b5'
     c.lineWidth = 0.024
     line(c, route(k))
     const { x, y } = k
@@ -156,12 +156,12 @@ export function drawPCB(c, side) {
   }
   block(x, 0.29, 0.585, 0.79, '#303154', 0.055)
   block(x, 0.29, 0.494, 0.7, '#0c1022')
-  pad(x, 0.29, 0.098, '#bb9af7', 0.054)
+  pad(x, 0.29, 0.098, '#7aa2f7', 0.054)
   c.save()
   c.scale(1, -1)
   c.textAlign = 'center'
   c.font = 'bold 0.13px monospace'
-  c.fillStyle = '#eee6fc'
+  c.fillStyle = '#e1edff'
   c.fillText('ALI', x, -0.065)
   c.restore()
   c.restore()

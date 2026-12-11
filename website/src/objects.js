@@ -24,11 +24,11 @@ export function lights(scene) {
     l.position.set(x, y, z)
     scene.add(l)
   }
-  scene.add(new T.HemisphereLight(0xfff5ff, 0xd1b7f9, 1.15))
-  light(0xfff1de, 2.17, -4, 6, 6)
-  light(0xb7c4ff, 1.05, 5, 2, 4)
-  light(0xffb697, 0.85, -6, -2, 2)
-  light(0xdbc2ff, 1.25, 1, 6, -3)
+  scene.add(new T.HemisphereLight(0xffffff, 0xd1d6d3, 1.15))
+  light(0xfffaf0, 2.17, -4, 6, 6)
+  light(0xebf6ff, 1.05, 5, 2, 4)
+  light(0xede7db, 0.85, -6, -2, 2)
+  light(0xf1fcff, 1.25, 1, 6, -3)
 }
 
 function drawing(w, h, draw) {
@@ -109,7 +109,7 @@ export function legend(label) {
         ctx.fillRect(0, 0, w, h)
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.fillStyle = '#24203e'
+        ctx.fillStyle = '#151a1c'
         const size = label.length === 1 ? 87 : Math.min(54, Math.round(297 / label.length))
         ctx.font = '720 ' + size + 'px "JetBrains Mono Variable", monospace'
         if (label.startsWith('MO ')) {
@@ -122,13 +122,8 @@ export function legend(label) {
 }
 const mainKey = keyGeometry(1),
   bigKey = keyGeometry(1.36)
-const palette = ['#a8b1ee', '#e1d8fc', '#dedaf6', '#b9bef5', '#d8ccff', '#adaeed']
 export function cap(group, k) {
-  const color = k.thumb
-    ? '#bcb1ef'
-    : k.c === 0
-      ? '#bda6eb'
-      : palette[(k.c * 2 + k.row + Number(k.side === 1)) % palette.length]
+  const color = k.thumb || k.c === 0 ? '#9fb8d7' : '#e8e8e4'
   const mat = plastic(color, 0.49)
   mat.vertexColors = true
   mat.map = legend(k.name)
@@ -155,7 +150,7 @@ function softShadow(group, side) {
     ]) {
       c.save()
       c.filter = 'blur(' + blur + 'px)'
-      c.fillStyle = 'rgba(6,4,20,' + a + ')'
+      c.fillStyle = 'rgba(3,8,15,' + a + ')'
       c.translate(x, y)
       c.beginPath()
       outline(c, side)
@@ -172,7 +167,7 @@ function softShadow(group, side) {
     outline(c, side)
     c.clip()
     c.filter = 'blur(12px)'
-    c.fillStyle = 'rgba(15,9,37,.92)'
+    c.fillStyle = 'rgba(6,12,22,.92)'
     for (const k of keys.filter((k) => k.side === side)) {
       c.save()
       c.translate(k.x + 0.028, k.y - 0.04)
@@ -189,14 +184,12 @@ function softShadow(group, side) {
 
 const OLED = drawing(256, 640, (c, w, h) => {
   const grad = c.createLinearGradient(0, 0, w, h)
-  grad.addColorStop(0, '#38334b')
-  grad.addColorStop(0.42, '#171326')
-  grad.addColorStop(1, '#0e0e1e')
+  grad.addColorStop(0, '#34445c')
+  grad.addColorStop(0.42, '#0d1118')
+  grad.addColorStop(1, '#0d1118')
   c.fillStyle = grad
   c.fillRect(0, 0, w, h)
-  c.fillStyle = '#cca6ff'
-  c.shadowColor = '#9d56ff'
-  c.shadowBlur = 5
+  c.fillStyle = '#679afa'
   c.translate(w / 2, h / 2)
   c.scale(15, 15)
   for (const key of mark) {
@@ -217,7 +210,7 @@ const check = drawing(256, 640, (c) => {
   c.moveTo(46, 318)
   c.lineTo(105, 376)
   c.lineTo(211, 261)
-  c.strokeStyle = '#bdeb80'
+  c.strokeStyle = '#9ece6a'
   c.lineWidth = 28
   c.stroke()
 })
@@ -236,9 +229,9 @@ export function chassis(group, side) {
     })
     return mesh(group, g, plastic(color, 0.38, 0.16), 0, 0, z)
   }
-  slice(0.129, 0.136, 0.075, '#634580')
-  slice(0.32, 0.021, 0.027, '#392756')
-  slice(0.392, 0.035, 0.073, '#75538f')
+  slice(0.129, 0.136, 0.075, '#4875bf')
+  slice(0.32, 0.021, 0.027, '#364c62')
+  slice(0.392, 0.035, 0.073, '#4875bf')
   const s = -side
   const brass = plastic('#ffc18c', 0.27, 0.41)
   const hole = plastic('#422b38')
@@ -258,7 +251,7 @@ export function chassis(group, side) {
       slit.rotation.z = a
     }
   }
-  const rubber = plastic('#ae93c1')
+  const rubber = plastic('#9fb8d7')
   for (const [x, y] of [
     [-3.05, -1.49],
     [2.68, -2.92],
@@ -267,8 +260,8 @@ export function chassis(group, side) {
   ]) {
     cylinder(group, 0.28, 0.24, rubber, x * s, y, -0.042)
   }
-  rounded(group, 0.91, 2.38, 0.22, 0.102, plastic('#473559'), 3.08 * s, 0.27, 0.603)
-  rounded(group, 0.802, 2.22, 0.064, 0.032, plastic('#241c36'), 3.08 * s, 0.27, 0.725)
+  rounded(group, 0.91, 2.38, 0.22, 0.102, plastic('#364c62'), 3.08 * s, 0.27, 0.603)
+  rounded(group, 0.802, 2.22, 0.064, 0.032, plastic('#364c62'), 3.08 * s, 0.27, 0.725)
   const display = mesh(
     group,
     new T.PlaneGeometry(0.72, 2.08),
@@ -278,8 +271,8 @@ export function chassis(group, side) {
     0.759,
   )
   if (side === -1) {
-    rounded(group, 0.53, 0.27, 0.202, 0.064, plastic('#30223e'), 1.99, 2.166, 0.326)
-    rounded(group, 0.403, 0.15, 0.104, 0.04, plastic('#0e0b1c'), 1.99, 2.252, 0.32)
+    rounded(group, 0.53, 0.27, 0.202, 0.064, plastic('#364c62'), 1.99, 2.166, 0.326)
+    rounded(group, 0.403, 0.15, 0.104, 0.04, plastic('#0d1118'), 1.99, 2.252, 0.32)
   }
   return (gap, success) => {
     display.material.map = success ? check : OLED
@@ -290,12 +283,12 @@ export function chassis(group, side) {
 export function cable(parent) {
   const plug = new T.Group()
   parent.add(plug)
-  const sleeve = plastic('#b4a1ef', 0.44)
+  const sleeve = plastic('#4875bf', 0.44)
   rounded(plug, 0.42, 0.55, 0.16, 0.048, plastic('#ded9e3', 0.26, 0.5), 0, -0.23, 0)
   rounded(plug, 0.626, 0.825, 0.43, 0.109, sleeve, 0, 0.4, 0)
   rounded(plug, 0.304, 0.35, 0.29, 0.07, sleeve, 0, 0.908, 0)
   const stamp = drawing(128, 128, (c) => {
-    c.strokeStyle = c.fillStyle = '#695195'
+    c.strokeStyle = c.fillStyle = '#364c62'
     c.lineWidth = 7
     c.lineCap = 'round'
     c.beginPath()
@@ -323,7 +316,7 @@ export function cable(parent) {
   })
   const mark = plane(plug, 0.38, 0.414, 0.216, stamp)
   mark.position.y = 0.4
-  const cord = mesh(parent, new T.BufferGeometry(), plastic('#9b81d3', 0.45))
+  const cord = mesh(parent, new T.BufferGeometry(), plastic('#364c62', 0.45))
   const shadow = mesh(
     parent,
     new T.BufferGeometry(),
@@ -339,24 +332,8 @@ export function cable(parent) {
   const pulse = mesh(
     parent,
     new T.SphereGeometry(0.144, 24, 16),
-    new T.MeshBasicMaterial({ color: 0xe5fcbf }),
+    new T.MeshBasicMaterial({ color: 0x9ece6a }),
   )
-  const glow = new T.Sprite(
-    new T.SpriteMaterial({
-      map: drawing(96, 96, (c) => {
-        const g = c.createRadialGradient(48, 48, 1, 48, 48, 48)
-        g.addColorStop(0, '#e1ffbf')
-        g.addColorStop(0.28, '#b3ff7e88')
-        g.addColorStop(1, '#b3ff7e00')
-        c.fillStyle = g
-        c.fillRect(0, 0, 96, 96)
-      }),
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-    }),
-  )
-  glow.scale.set(1.05, 1.05, 1)
-  pulse.add(glow)
   let last = '',
     curve
   return (half, gap, signal) => {
@@ -421,9 +398,9 @@ export function electronics(half, side) {
   board.material.alphaTest = 0.2
   board.material.transparent = false
   const pins = plastic('#ffcc81', 0.4, 0.28)
-  const lower = plastic('#595781')
-  const cover = plastic('#b6c1ed', 0.32)
-  const collar = plastic('#343251')
+  const lower = plastic('#4875bf')
+  const cover = plastic('#9fb8d7', 0.32)
+  const collar = plastic('#364c62')
   const stems = plastic('#ffffff')
   const pieceList = [
     [0.7, 0.7, 0.12, 0.038, lower, 0, 0, 0.06],
@@ -441,7 +418,7 @@ export function electronics(half, side) {
     mesh.frustumCulled = false
     half.add(mesh)
     groupKeys.forEach((k, i) => {
-      if (material === stems) mesh.setColorAt(i, new T.Color(k.i === 39 ? '#b8ff65' : '#ce99ff'))
+      if (material === stems) mesh.setColorAt(i, new T.Color(k.i === 39 ? '#b8ff65' : '#679afa'))
     })
     return { mesh, x, y, dz }
   })

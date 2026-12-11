@@ -44,7 +44,7 @@ export async function boot(reduced) {
   await wait(120)
   for (const node of drop) {
     if (!screen.isConnected) return
-    node.style.color = '#bb9af7'
+    node.style.color = '#7aa2f7'
     node.textContent = '░'
     node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 92, fill: 'forwards' })
     await wait(19)
@@ -74,7 +74,7 @@ export async function boot(reduced) {
   })
   for (const el of screen.querySelectorAll('img,.command'))
     el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: 'forwards' })
-  screen.animate([{ backgroundColor: '#101018', offset: 0.46 }, { backgroundColor: 'transparent' }], motion)
+  screen.animate([{ backgroundColor: '#0d1118', offset: 0.46 }, { backgroundColor: 'transparent' }], motion)
   await wait(1130)
   end()
 }

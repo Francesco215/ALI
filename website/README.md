@@ -22,7 +22,7 @@ Run `npm run build` to recreate `dist/` with relative asset paths, including for
 The visitor follows Space from a mechanical switch, through a printed circuit board, to a tap/hold binding. The bottom playback control runs the tour automatically. Scrolling moves the camera forward or backward. The header jumps to any of the five scenes. The binding is interactive and the keyboard reassembles with the current layout.
 
 - `index.html` contains the narrative, TUI shell and footer.
-- `src/style.css` uses the Tokyo Night palette from ALI's studio theme.
+- `src/style.css` uses ALI’s Tokyo Night blue and cyan on a midnight background. Green follows the selected key, its signal and successful updates. Keep the surfaces flat, without glow effects.
 - `src/main.js` controls scroll position, playback and chapter navigation.
 - `src/wings.js` generates the 25° wing mark from all 42 Corne key positions. Run `npm run logo` to recreate both SVGs. `src/closing.js` animates the change from keyboard to logo in the footer.
 - `src/library.js` draws a searchable gallery. `src/catalog.json` contains the first variant of each of the 49 layouts bundled in ALI’s [keymap-drawer catalog](https://github.com/francesco215/ali/blob/HEAD/data/keymap-drawer/catalog.json). The 120 FPS figure describes the desktop app’s design target.

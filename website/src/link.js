@@ -31,7 +31,7 @@ export function link(c, pose, trace, phase, key, source, tap, hold, layer, down)
   const { w, h, cx, cy, size: s, t, compact } = pose
   const enter = ease(2.18, 2.88, t) - ease(3.12, 3.41, t)
   if (!enter) return
-  const bright = '#b1ea88'
+  const bright = '#9ece6a'
   const drawing = ease(2.21, 2.48, t) - ease(2.7, 2.94, t) + ease(3.05, 3.15, t) - ease(3.19, 3.4, t)
   c.save()
   if (drawing > 0.001) {
@@ -54,8 +54,8 @@ export function link(c, pose, trace, phase, key, source, tap, hold, layer, down)
         [cx, bottom],
       ]
       c.globalAlpha = drawing
-      trace(c, path, f, side < 0 ? '#84c1ff' : '#c6a9ff', 1.8)
-      trace(c, path, phase, side < 0 ? '#76efff' : '#e2ccff', 1.1)
+      trace(c, path, f, side < 0 ? '#84c1ff' : '#7aa2f7', 1.8)
+      trace(c, path, phase, side < 0 ? '#76efff' : '#7dcfff', 1.1)
     }
   }
   const visible = ease(0.28, 0.99, enter)
@@ -88,7 +88,7 @@ export function link(c, pose, trace, phase, key, source, tap, hold, layer, down)
         ]
     path.push([cx, y1 - 0.16 * s], [cx, cy - 0.075 * s])
     c.globalAlpha = visible * (down ? 1 : 0.74)
-    trace(c, path, phase, down ? '#b8ff84' : '#9aca79', Math.min(2, s * 0.034))
+    trace(c, path, phase, down ? '#b8ff84' : '#9ece6a', Math.min(2, s * 0.034))
     c.globalAlpha = visible
     c.fillStyle = down ? '#d1ffb3' : bright
     c.fillText(label, cx, y)

@@ -23,7 +23,7 @@ export function closing(reduced) {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.font = '23px "JetBrains Mono Variable",monospace'
-    ctx.fillStyle = '#8495ec'
+    ctx.fillStyle = '#7aa2f7'
     for (const p of dust) {
       ctx.globalAlpha = 0.22 + 0.13 * Math.cos(t * 2 + p.seed)
       ctx.fillText('·:∙+.･:·'[Math.floor(t + p.seed) % 8], p.x, p.y + Math.sin(t + p.seed) * 5)
@@ -41,16 +41,16 @@ export function closing(reduced) {
         reduced.matches ? 0 : d * 0.016 * Math.sin(2 * t),
       )
       ctx.globalAlpha = 1
-      ctx.fillStyle = '#24283b'
+      ctx.fillStyle = '#202c40'
       paintKey(ctx, key)
       ctx.lineWidth = 0.024
       ctx.strokeStyle = '#525978'
       ctx.stroke()
-      ctx.fillStyle = '#bb9af7'
+      ctx.fillStyle = '#7aa2f7'
       ctx.globalAlpha = fade
       ctx.fill()
       ctx.globalAlpha = wave * 0.45 * fade
-      ctx.fillStyle = '#eeddff'
+      ctx.fillStyle = '#e1edff'
       ctx.fill()
       if (fade < 1) {
         ctx.globalAlpha = 1 - fade

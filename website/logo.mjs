@@ -25,8 +25,8 @@ for (const square of [true, false]) {
     '" viewBox="-8 ' +
     (square ? '-8 16 16' : '-4 16 8') +
     '">\n  <title>ALI — Corne wings</title>\n' +
-    (square ? '  <rect x="-8" y="-8" width="16" height="16" rx="3" fill="#1a1b26"/>\n' : '') +
-    '  <g fill="#bb9af7">\n' +
+    (square ? '  <rect x="-8" y="-8" width="16" height="16" rx="3" fill="#141b26"/>\n' : '') +
+    '  <g fill="#7aa2f7">\n' +
     group +
     '\n  </g>\n</svg>\n'
   writeFileSync('public/' + (square ? 'ali' : 'wings') + '.svg', svg)

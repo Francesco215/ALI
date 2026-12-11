@@ -4,10 +4,10 @@ import { route, line } from './matrix'
 import { reduced } from './board'
 import { link } from './link'
 
-const lime = '#b6ee87',
-  violet = '#ba9bff',
-  blue = '#7cb5ff',
-  cyan = '#79e9ed'
+const lime = '#9ece6a',
+  sky = '#a4bffa',
+  blue = '#7aa2f7',
+  cyan = '#7dcfff'
 function dot(c, x, y, r, color) {
   c.beginPath()
   c.arc(x, y, r, 0, Math.PI * 2)
@@ -38,8 +38,6 @@ function trace(c, path, f, color, width, energy = 1) {
     if (offset <= lengths[i] && lengths[i]) {
       const x = path[i][0] + (offset / lengths[i]) * (path[i + 1][0] - path[i][0])
       const y = path[i][1] + (offset / lengths[i]) * (path[i + 1][1] - path[i][1])
-      c.shadowColor = color
-      c.shadowBlur = 9
       dot(c, x, y, width * 1.75, color)
       dot(c, x, y, width * 0.91, 'white')
       break
@@ -48,7 +46,7 @@ function trace(c, path, f, color, width, energy = 1) {
   }
   c.restore()
 }
-const rainbow = [blue, violet, cyan]
+const traceColors = [blue, sky, cyan]
 function padPath(c, x, y, w, h, angle, r, amount, color) {
   c.save()
   c.translate(x, y)
@@ -132,8 +130,8 @@ export function signals(element) {
             [x + side * 0.42 * s, y],
             [x + side * (1 + (i % 3) * 0.51) * s, y],
           ]
-          trace(bg, path, (time * 0.21 + i * 0.23) % 1, rainbow[i % 3], 0.95, 0.49)
-          dot(bg, ...path.at(-1), 2.6, '#9891d4')
+          trace(bg, path, (time * 0.21 + i * 0.23) % 1, traceColors[i % 3], 0.95, 0.49)
+          dot(bg, ...path.at(-1), 2.6, '#7aa2f7')
         }
       }
       bg.restore()
@@ -202,11 +200,11 @@ export function signals(element) {
           const tx = w - font * 1.25
           const ty = y + (i - 1.6) * s * 0.91
           const anchor = x + (0.4 + (i > 1 ? 0.21 : 0)) * s
-          c.fillStyle = '#ded9ff'
+          c.fillStyle = '#e1edff'
           c.font = '500 ' + font + 'px "JetBrains Mono Variable",monospace'
           c.textAlign = 'right'
           c.fillText(name, tx, ty)
-          c.strokeStyle = '#c4b8ff95'
+          c.strokeStyle = '#7dcfff95'
           c.lineWidth = 1
           const ax = tx - c.measureText(name).width - font * 0.48
           line(c, [
@@ -215,7 +213,7 @@ export function signals(element) {
             [ax - 0.24 * s, ty],
             [ax, ty],
           ])
-          dot(c, anchor, y, 2.4, '#dcd3ff')
+          dot(c, anchor, y, 2.4, '#e1edff')
         }
       }
       c.restore()
@@ -226,7 +224,7 @@ export function signals(element) {
       const progress = assembling ? ease(3.07, 3.44, t) : ease(2.07, 2.88, t)
       const all = clamp(wire + draft * (1 - ease(2.91, 2.98, t)))
       for (const k of keys) {
-        const color = k.i === focus ? lime : rainbow[k.row % 3]
+        const color = k.i === focus ? lime : traceColors[k.row % 3]
         const path = route(k).map(([x, y]) => project(pose, k.side, x, y, pose.pcb))
         const [x, y] = path[0]
         const delay = (5 - k.c) * 0.074 + k.row * 0.032

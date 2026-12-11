@@ -89,8 +89,8 @@ export function createRenderer(canvas, gl) {
       })
       quick.push({ node, standard, light })
     })
-  const green = new T.Color('#bdeb80'),
-    emphasis = new T.Color('#faf3ff')
+  const green = new T.Color('#9ece6a'),
+    emphasis = new T.Color('#e1edff')
   return {
     resize(w, h) {
       renderer.setPixelRatio(ratio)
