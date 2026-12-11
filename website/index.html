@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#111219" />
+    <meta
+      name="description"
+      content="ALI is an open-source ZMK editor built in Rust for 120 FPS. Browse 49 built-in layouts, remap keys, flash over USB and connect a coding agent via MCP."
+    />
+    <link rel="icon" href="/ali.svg" type="image/svg+xml" />
+    <title>ALI — Advanced Layout Interface · ZMK keymap editor</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <div id="tour">
+        <div id="stage" data-scene="0">
+          <header>
+            <a href="#tour" class="brand" aria-label="ALI home"><img src="/wings.svg" alt="" />ALI</a>
+            <nav class="steps" aria-label="Story chapters">
+              <button data-step="0" aria-current="step">Board</button>
+              <button data-step="1">Switches</button>
+              <button data-step="2">Circuit</button>
+              <button data-step="3">Keymap</button>
+              <button data-step="4">Flash</button>
+            </nav>
+            <div class="links">
+              <a href="#mcp">MCP ↓</a>
+              <a href="https://github.com/francesco215/ali/blob/HEAD/SPEC.md" target="_blank" rel="noopener"
+                >Docs ↗</a
+              >
+              <a href="https://github.com/francesco215/ali" target="_blank" rel="noopener"
+                ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                  <path
+                    style="fill: currentColor; stroke: none"
+                    d="M12 .7a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.56v-2.2c-3.21.7-3.89-1.36-3.89-1.36-.53-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.56-.3-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.12-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.76 0c2.2-1.49 3.17-1.18 3.17-1.18.64 1.58.24 2.75.12 3.04.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.27 5.68.42.36.79 1.06.79 2.14v3.21c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .7Z"
+                  /></svg
+                >GitHub</a
+              >
+            </div>
+          </header>
+          <div class="studio" role="region" aria-label="Interactive ALI demo">
+            <div class="story">
+              <section id="intro" class="chapter active">
+                <div class="eyebrow">OPEN-SOURCE ZMK EDITOR</div>
+                <h1>
+                  Meet ALI.<br /><span>Make every <br />key yours.</span>
+                </h1>
+                <p>
+                  Remap keys and flash over USB. Choose from
+                  <button class="catalog-link" data-action="catalog" aria-haspopup="dialog">
+                    49 built-in layouts
+                  </button>
+                  or bring your own.
+                </p>
+                <div class="actions">
+                  <button class="primary" data-action="download">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v17M5 12l7 7 7-7" /></svg
+                    >Download ALI
+                  </button>
+                  <button class="quiet" id="play">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l11 7-11 7Z" /></svg>Play story
+                  </button>
+                </div>
+                <small class="engine"
+                  ><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M2 14v-3m5 3V8m5 6V5m5 9V2" /></svg
+                  >Built in Rust for 120 FPS</small
+                >
+              </section>
+              <section id="inside" class="chapter" inert>
+                <div class="eyebrow">01 / THE SWITCH</div>
+                <h2>It starts <br />with <span>a press.</span></h2>
+                <p>Under the green keycap, two contacts meet. The switch closes and sends a signal.</p>
+                <button id="pulse" class="outline">Press the switch <span>↓</span></button>
+              </section>
+              <section id="circuit" class="chapter" inert>
+                <div>
+                  <div class="eyebrow">02 / THE MATRIX</div>
+                  <h2>Follow <span>the signal.</span></h2>
+                </div>
+                <p>
+                  Pick a switch to trace its signal. ZMK reads its position and looks up the binding in your
+                  keymap.
+                </p>
+              </section>
+              <section id="remap" class="chapter" inert>
+                <div>
+                  <div class="eyebrow">03 / THE KEYMAP</div>
+                  <h2>One key. <span>Two jobs.</span></h2>
+                </div>
+                <p>Tap to type a space. Hold Space to turn the top row into numbers.</p>
+                <div class="actions">
+                  <button class="outline" data-action="preset">Try Dvorak</button
+                  ><button class="primary" data-action="edit">Edit key ↵</button>
+                </div>
+              </section>
+              <section id="flash" class="chapter" inert>
+                <div class="eyebrow">04 / FIRMWARE</div>
+                <h2>Back to <br /><span>your board.</span></h2>
+                <p>
+                  ALI writes your changes to <code>.keymap</code>, builds the firmware locally and guides
+                  you through the USB update.
+                </p>
+                <div class="actions">
+                  <button class="primary" data-action="flash">Preview flash</button
+                  ><button class="quiet" data-action="history">History ↗</button>
+                </div>
+                <small>Simulation · No USB needed</small>
+              </section>
+            </div>
+            <div id="board" aria-label="Corne split keyboard" role="group">
+              <canvas id="backplane" aria-hidden="true"></canvas
+              ><canvas id="model" aria-hidden="true"></canvas>
+              <canvas id="signals" aria-hidden="true"></canvas>
+            </div>
+            <div class="editor" inert>
+              <div class="toolbar">
+                <button class="file" data-action="layouts" aria-label="Choose layout">
+                  corne.keymap ▾
+                </button>
+                <button data-action="history">History</button><button data-action="save">Save</button>
+                <button data-action="flash" class="green">
+                  <span class="wide">Update Keyboard</span><span class="short">Flash</span>
+                </button>
+              </div>
+              <div class="pane">
+                <button class="legend" data-action="layouts">Keymap</button>
+                <div class="layer-bar">
+                  <button data-layer="0">0 Base</button><button data-layer="1">1 Lower</button
+                  ><button data-layer="2">2 Raise</button>
+                </div>
+                <div class="hints">
+                  <button data-action="find">/ find</button><button data-action="commands">: command</button
+                  ><button data-action="undo">u undo</button><button data-action="test">Test ↵</button>
+                </div>
+              </div>
+            </div>
+            <div class="transport">
+              <button id="next">
+                <span class="down">↓</span> <span id="next-text">Scroll to explore</span>
+              </button>
+              <button id="resume" aria-label="Play story">▶</button>
+              <div class="meter" aria-hidden="true"><div></div></div>
+              <span class="counter"><b>01</b> / 05</span>
+            </div>
+            <button id="signal-info" aria-label="Preview holding Space for the Lower layer"></button>
+          </div>
+          <div class="status">
+            <button class="mode" data-action="help" title="Keyboard shortcuts">NORMAL</button>
+            <button class="filename" data-action="layouts">corne.keymap ▾</button>
+            <div class="test">
+              <button
+                class="readout"
+                aria-live="polite"
+                data-action="test"
+                aria-label="Test keymap"
+              ></button>
+              <button hidden id="exit-test" data-action="test">Done</button>
+            </div>
+            <button class="device" data-action="flash"><i></i> USB demo</button>
+            <button class="help" data-action="help">? Help</button>
+          </div>
+        </div>
+      </div>
+      <section id="mcp" aria-labelledby="mcp-heading">
+        <div class="about">
+          <div class="eyebrow">MCP SERVER</div>
+          <h2 id="mcp-heading">Your coding agent<br /><span>can use ALI.</span></h2>
+          <p>
+            Connect your agent over MCP. It can read your keymap, explain what’s on screen and preview
+            edits. Apply a whole batch as one change you can undo.
+          </p>
+          <div class="actions">
+            <button class="outline" data-action="assistant" aria-haspopup="dialog">
+              Set up MCP <span>↗</span>
+            </button>
+            <a
+              class="quiet"
+              href="https://github.com/francesco215/ali/blob/HEAD/SPEC.md#assistant-connections"
+              target="_blank"
+              rel="noopener"
+              >Read the docs ↗</a
+            >
+          </div>
+        </div>
+        <div class="example">
+          <div class="session-bar"><span>ALI / MCP</span><span>Interactive example</span></div>
+          <div class="session">
+            <p class="prompt">
+              Make <strong id="first-tap">F</strong> and <strong id="second-tap">J</strong> act as Shift
+              when held. Leave taps unchanged.
+            </p>
+            <div class="call">read_keymap <span>corne.keymap</span></div>
+            <div class="call">preview_keymap_changes</div>
+            <div id="diff"></div>
+            <button id="apply-batch" class="primary">Apply in demo ↵</button>
+          </div>
+        </div>
+      </section>
+      <footer id="get-ali">
+        <div class="end">
+          <div class="about">
+            <div class="eyebrow">ADVANCED LAYOUT INTERFACE</div>
+            <h2>Give your keyboard<br /><span>wings.</span></h2>
+            <p>
+              <em>Ali</em> means wings in Italian. Turn each half of a 42-key Corne by 25° and you’ll see
+              where our logo comes from.
+            </p>
+            <div class="actions">
+              <button class="primary" data-action="download">↓ Download ALI</button
+              ><a
+                class="quiet"
+                href="https://github.com/francesco215/ali#install"
+                target="_blank"
+                rel="noopener"
+                >Install guide ↗</a
+              >
+            </div>
+            <small>macOS preview &nbsp;/&nbsp; Linux</small>
+          </div>
+          <canvas id="wings" aria-hidden="true"></canvas>
+        </div>
+        <div class="footline">
+          <a href="#tour"><img src="/wings.svg" alt="ALI" /> Back to top ↑</a>
+          <a href="https://github.com/francesco215/ali/blob/HEAD/SPEC.md">Docs ↗</a>
+          <a href="https://github.com/francesco215/ali">GitHub ↗</a>
+          <a href="https://github.com/francesco215/ali/blob/HEAD/LICENSE">MIT License</a>
+        </div>
+      </footer>
+    </main>
+    <dialog aria-labelledby="dialog-title">
+      <div class="titlebar">
+        <h2 id="dialog-title"></h2>
+        <button aria-label="Close" id="close">×</button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
