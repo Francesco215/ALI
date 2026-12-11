@@ -1,35 +1,15 @@
-//! The first-launch mark: two fixed bitmap wings over a quiet field of moving type.
+//! The first-launch mark: the Corne wings over a quiet field of moving type.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::keyboard::fill_polygon;
 use crate::theme::{self, color};
 
-// The two stepped feathers of the left wing, in percentages of its bounds.
-// Mirroring these points leaves the same gap as the approved split-keyboard mark.
-const FEATHERS: [&[(u8, u8)]; 2] = [
-    &[(0, 9), (52, 9), (52, 24), (71, 24), (71, 39), (87, 39), (87, 54),
-      (100, 54), (100, 80), (85, 80), (85, 69), (72, 69), (72, 54), (56, 54),
-      (56, 38), (21, 38), (21, 24), (8, 24), (8, 17), (0, 17)],
-    &[(27, 49), (51, 49), (51, 65), (66, 65), (66, 80), (80, 80), (80, 94),
-      (62, 94), (62, 86), (48, 86), (48, 72), (34, 72), (34, 60), (27, 60)],
-];
-
 pub(super) fn artwork(frame: u8) -> Div {
-    let wings = canvas(|_, _, _| {}, |bounds, _, window, _| {
-        let wing_width = bounds.size.width * 0.475;
-        for side in [0, 1] {
-            for feather in FEATHERS {
-                let points: Vec<_> = feather.iter().map(|&(x, y)| {
-                    let inset = wing_width * (f32::from(x) / 100.);
-                    let x = if side == 0 { inset } else { bounds.size.width - inset };
-                    bounds.origin + point(x, bounds.size.height * (f32::from(y) / 100.))
-                }).collect();
-                fill_polygon(&points, color(theme::PURPLE), window);
-            }
-        }
-    }).w(px(223.)).max_w_full().h(px(80.));
+    let wings = svg()
+        .data(include_bytes!("../../../website/public/wings.svg"))
+        .w(px(224.)).max_w_full().h(px(112.))
+        .text_color(color(theme::PURPLE));
     let name = h_flex().text_2xl().font_weight(FontWeight::BOLD)
         .text_color(color(theme::TEXT)).child("ALI")
         .child(div().text_color(color(theme::PURPLE)).child("_"));
@@ -37,7 +17,7 @@ pub(super) fn artwork(frame: u8) -> Div {
         .child(canvas(|_, _, _| {}, move |bounds, _, window, cx| {
             paint_field(bounds, usize::from(frame), window, cx);
         }).absolute().inset_0().size_full())
-        .child(v_flex().items_center().gap(px(19.)).child(wings).child(name))
+        .child(v_flex().items_center().gap(px(12.)).child(wings).child(name))
 }
 
 fn paint_field(bounds: Bounds<Pixels>, frame: usize, window: &mut Window, cx: &mut App) {
@@ -89,7 +69,7 @@ fn paint_field(bounds: Bounds<Pixels>, frame: usize, window: &mut Window, cx: &m
     for (y, row) in field.iter().enumerate() {
         for (x, cell) in row.iter().enumerate() {
             // Leave room for both the wings and the word below.
-            if x.abs_diff(COLS / 2) < 17 && (4..=13).contains(&y) { continue; }
+            if x.abs_diff(COLS / 2) < 17 && (3..=14).contains(&y) { continue; }
             if let Some(glyph) = cell {
                 let at = origin + point(px(x as f32 * 7.2), px(y as f32 * 14.));
                 let _ = glyph.paint(at, px(14.), TextAlign::Left, None, window, cx);

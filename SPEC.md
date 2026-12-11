@@ -325,7 +325,8 @@ screen. The text sizes stay steady.
   which also keeps the two firmware checkboxes and chosen layout files). If
   nothing was ever opened here, the **setup** runs; if the last keymap no
   longer loads, the **chooser** shows why. The first launch into setup opens
-  with the violet ALI bitmap wings and a quiet, drifting ASCII field. After
+  with the same violet Corne wings as the landing page (42 keys, each half
+  rotated 25°) and a quiet, drifting ASCII field. After
   about 2.4 seconds it goes to the USB connection step. Enter, Escape, or **Skip intro**
   continues immediately. With reduced motion the field stays still. A
   `first-launch` marker beside the settings file records the visit even if

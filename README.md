@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/ali-wings.gif" width="872" alt="Violet bitmap wings with a drifting field of ASCII characters around them">
+  <img src="docs/images/ali-wings.gif" width="872" alt="Violet wings formed by the two halves of a Corne keyboard with a drifting field of ASCII characters around them">
 </p>
 
 <h1 align="center">ALI</h1>
@@ -135,7 +135,7 @@ Keep the same Apple Developer Team for future signed releases so installed copie
 
 ## Credits
 
-ALI stands for Advanced Layout Interface. *Ali* means *wings* in Italian, and the mark is a split keyboard with its wings spread.
+ALI stands for Advanced Layout Interface. *Ali* means *wings* in Italian, and the logo turns the two halves of a 42-key Corne by 25° to form a pair of wings.
 
 - Nick Coutsos’s browser-based **keymap-editor** inspired ALI and its use of `info.json` layouts.
   [keymap-editor](https://github.com/nickcoutsos/keymap-editor)
