@@ -1,5 +1,6 @@
 import '@fontsource-variable/jetbrains-mono/index.css'
 import { closing } from './closing'
+import { boot } from './boot'
 import { demo } from './demo'
 import { reduced } from './board'
 import { clamp, ease } from './layout'
@@ -10,7 +11,6 @@ const stage = document.querySelector('#stage')
 const chapters = [...document.querySelectorAll('.chapter')]
 const steps = [...document.querySelectorAll('[data-step]')]
 const next = document.querySelector('#next')
-const play = document.querySelector('#play')
 const resume = document.querySelector('#resume')
 let step = -1,
   span,
@@ -56,7 +56,6 @@ function stop() {
   playing = false
   pausedAt = value
   stage.classList.remove('playing')
-  play.lastChild.textContent = 'Play story'
   document.querySelector('#next-text').textContent = titles[step]
   resume.textContent = '▶'
   resume.setAttribute('aria-label', 'Play story')
@@ -106,7 +105,6 @@ function start() {
   if (playing) return stop()
   playing = true
   stage.classList.add('playing')
-  play.lastChild.textContent = 'Pause'
   resume.textContent = 'Ⅱ'
   resume.setAttribute('aria-label', 'Pause story')
   document.querySelector('#next-text').textContent = 'Pause story'
@@ -148,7 +146,7 @@ function start() {
   }
   task = requestAnimationFrame(playFrame)
 }
-play.onclick = resume.onclick = start
+resume.onclick = start
 for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) {
   window.addEventListener(
     type,
@@ -158,7 +156,7 @@ for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) {
         ((type === 'pointerdown' ||
           type === 'touchstart' ||
           (type === 'keydown' && (e.key === ' ' || e.key === 'Enter'))) &&
-          e.target.closest?.('#play,#resume,#next'))
+          e.target.closest?.('#resume,#next'))
       )
         return
       stop()
@@ -175,3 +173,4 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) stop()
 })
 closing(reduced)
+boot(reduced.matches)

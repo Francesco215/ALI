@@ -19,7 +19,7 @@ Run `npm run build` to recreate `dist/` with relative asset paths, including for
 
 ## Story
 
-The visitor follows Space from a mechanical switch, through a printed circuit board, to a tap/hold binding. Play story runs the tour automatically. Scrolling moves the camera forward or backward. The header jumps to any of the five scenes. The binding is interactive and the keyboard reassembles with the current layout.
+The visitor follows Space from a mechanical switch, through a printed circuit board, to a tap/hold binding. The bottom playback control runs the tour automatically. Scrolling moves the camera forward or backward. The header jumps to any of the five scenes. The binding is interactive and the keyboard reassembles with the current layout.
 
 - `index.html` contains the narrative, TUI shell and footer.
 - `src/style.css` uses the Tokyo Night palette from ALI's studio theme.

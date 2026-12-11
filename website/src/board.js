@@ -89,10 +89,11 @@ export function mountBoard(element, controller) {
     pose.success = pulse >= 0.8 && flashAt !== undefined
     if (pose.compact)
       element.style.setProperty('--cut', 15 * (1 - ease(1, 1.56, t) + ease(3.44, 4, t)) + '%')
+    element.style.top = pose.compact ? 31 * (1 - ease(0.1, 0.94, t) + ease(2.04, 2.85, t)) + '%' : ''
     const size = pose.size
     element.classList.toggle('poster', !renderer && t !== 3)
     if (!renderer) element.dataset.pose = t
-    const copy = 1 - ease(1.09, 1.3, t) + ease(1.73, 1.95, t) - ease(3.07, 3.21, t) + ease(3.81, 3.97, t)
+    const copy = 1 - ease(0.08, 0.35, t) + ease(2.42, 2.78, t) - ease(3.07, 3.21, t) + ease(3.81, 3.97, t)
     studio.classList.toggle('burst', copy < 0.8)
     story.style.opacity = copy
     story.inert = copy < 0.25

@@ -318,7 +318,6 @@ export function demo(showKeymap) {
     $$('[data-layer]').forEach((b) =>
       b.setAttribute('aria-pressed', String(+b.dataset.layer === current())),
     )
-    $('[data-action="preset"]').textContent = 'Try ' + (map.preset === 'Dvorak' ? 'QWERTY' : 'Dvorak')
     $('.file').classList.toggle('dirty', !!pending)
     $('.file').title = pending ? 'Unsaved changes · Choose layout' : 'Choose layout'
     readout()
@@ -570,7 +569,6 @@ export function demo(showKeymap) {
     edit: () => edit(selected),
     test: toggleTest,
     flash: runFlash,
-    preset: () => preset(map.preset === 'QWERTY' ? 'Dvorak' : 'QWERTY'),
     find: () => search(false),
     commands: () => search(true),
     help,
@@ -765,7 +763,6 @@ export function demo(showKeymap) {
     clearTimeout(pulseTimer)
     pulseTimer = setTimeout(() => finish('demo', false), 210)
   }
-  $('#pulse').onclick = tapSwitch
   sync()
   return {
     cue() {

@@ -7,15 +7,15 @@ export function camera(t, w, h, compact, px, py, intro, signal) {
   const handheld = Math.min(w / 17.72, h / 10.58)
   const desk = Math.min(w / 25.35, h / 8.32)
   const hero = compact ? handheld : desk
-  const inspect = compact ? Math.min(w / 17.85, h / 11.9) : Math.min(w / 28.4, h / 10.12)
-  const matrix = compact ? Math.min(w / 17.52, h / 8.3) : Math.min(w / 19.4, h / 9.18)
+  const inspect = compact ? Math.min(w / 17.85, h / 11.9) : Math.min(w / 21.3, h / 9.5)
+  const matrix = compact ? Math.min(w / 17.52, h / 8.3) : Math.min(w / 18.4, h / 8.6)
   const flat = compact
     ? Math.min(w / 17.75, h / 8.14)
     : Math.min(w / 18.7, (h * 0.65 - 8.6 * clamp(w * 0.0113, 13, 23)) / 4.95)
   const path = [
     [compact ? 0.5 : 0.663, compact ? 0.57 : 0.49, hero, -0.639, -0.11, 4.27, 1.12, -0.336, 0.157],
-    [compact ? 0.5 : 0.617, compact ? 0.58 : 0.5, inspect, -1.07, -1.93, 4.19, 0.25, -0.237, 0.183],
-    [0.5, compact ? 0.48 : 0.542, matrix, -0.17, 0.48, 4.18, 0, -0.045, 0.045],
+    [0.5, 0.48, inspect, -1.07, -1.93, 4.19, 0.25, -0.237, 0.183],
+    [0.5, 0.46, matrix, -0.17, 0.48, 4.18, 0, -0.045, 0.045],
     [0.5, compact ? 0.548 : 0.591, flat, 0, 0.49, 3.94, 0, 0, 0],
     [
       compact ? 0.5 : 0.321,

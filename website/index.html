@@ -12,7 +12,12 @@
     <title>ALI — Advanced Layout Interface · ZMK keymap editor</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
-  <body>
+  <body class="starting">
+    <div id="boot" aria-hidden="true">
+      <img src="/wings.svg" alt="" />
+      <div id="full-name">Advanced Layout Interface</div>
+      <div class="command">❯ <span></span>▋</div>
+    </div>
     <main>
       <div id="tour">
         <div id="stage" data-scene="0">
@@ -43,57 +48,26 @@
           <div class="studio" role="region" aria-label="Interactive ALI demo">
             <div class="story">
               <section id="intro" class="chapter active">
-                <div class="eyebrow">OPEN-SOURCE ZMK EDITOR</div>
-                <h1>
-                  Meet ALI.<br /><span>Make every <br />key yours.</span>
-                </h1>
-                <p>
-                  Remap keys and flash over USB. Choose from
+                <h1>Meet <span id="initials">ALI</span>.</h1>
+                <h2>A ZMK keymap editor.</h2>
+                <p>Free. Open source. Written in Rust.</p>
+                <div class="built">
                   <button class="catalog-link" data-action="catalog" aria-haspopup="dialog">
                     49 built-in layouts
                   </button>
-                  or bring your own.
-                </p>
+                </div>
                 <div class="actions">
                   <button class="primary" data-action="download">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v17M5 12l7 7 7-7" /></svg
                     >Download ALI
                   </button>
-                  <button class="quiet" id="play">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l11 7-11 7Z" /></svg>Play story
-                  </button>
                 </div>
-                <small class="engine"
-                  ><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M2 14v-3m5 3V8m5 6V5m5 9V2" /></svg
-                  >Built in Rust for 120 FPS</small
-                >
               </section>
-              <section id="inside" class="chapter" inert>
-                <div class="eyebrow">01 / THE SWITCH</div>
-                <h2>It starts <br />with <span>a press.</span></h2>
-                <p>Under the green keycap, two contacts meet. The switch closes and sends a signal.</p>
-                <button id="pulse" class="outline">Press the switch <span>↓</span></button>
-              </section>
-              <section id="circuit" class="chapter" inert>
-                <div>
-                  <div class="eyebrow">02 / THE MATRIX</div>
-                  <h2>Follow <span>the signal.</span></h2>
-                </div>
-                <p>
-                  Pick a switch to trace its signal. ZMK reads its position and looks up the binding in your
-                  keymap.
-                </p>
-              </section>
+              <section id="inside" class="chapter" aria-label="Exploded keyboard" inert></section>
+              <section id="circuit" class="chapter" aria-label="Circuit traces" inert></section>
               <section id="remap" class="chapter" inert>
-                <div>
-                  <div class="eyebrow">03 / THE KEYMAP</div>
-                  <h2>One key. <span>Two jobs.</span></h2>
-                </div>
-                <p>Tap to type a space. Hold Space to turn the top row into numbers.</p>
-                <div class="actions">
-                  <button class="outline" data-action="preset">Try Dvorak</button
-                  ><button class="primary" data-action="edit">Edit key ↵</button>
-                </div>
+                <h2>ALI is <span>simple.</span></h2>
+                <p>Use ZMK layers, macros, combos and hold-taps, or write raw bindings for more control.</p>
               </section>
               <section id="flash" class="chapter" inert>
                 <div class="eyebrow">04 / FIRMWARE</div>
@@ -171,6 +145,21 @@
             Connect your agent over MCP. It can read your keymap, explain what’s on screen and preview
             edits. Apply a whole batch as one change you can undo.
           </p>
+          <div class="agents">
+            <img src="/agents/claude-color.svg" title="Claude" alt="Claude" /><img
+              src="/agents/codex-color.svg"
+              title="Codex"
+              alt="Codex"
+            /><img src="/agents/opencode.svg" title="OpenCode" alt="OpenCode" /><img
+              src="/agents/hermesagent.svg"
+              title="Hermes"
+              alt="Hermes"
+            /><img src="/agents/cursor.svg" title="Cursor" alt="Cursor" /><img
+              src="/agents/gemini-color.svg"
+              title="Gemini"
+              alt="Gemini"
+            /><img src="/agents/githubcopilot.svg" title="GitHub Copilot" alt="GitHub Copilot" />
+          </div>
           <div class="actions">
             <button class="outline" data-action="assistant" aria-haspopup="dialog">
               Set up MCP <span>↗</span>
@@ -203,10 +192,7 @@
           <div class="about">
             <div class="eyebrow">ADVANCED LAYOUT INTERFACE</div>
             <h2>Give your keyboard<br /><span>wings.</span></h2>
-            <p>
-              <em>Ali</em> means wings in Italian. Turn each half of a 42-key Corne by 25° and you’ll see
-              where our logo comes from.
-            </p>
+            <p>Fun fact: <em>Ali</em> means wings in Italian.</p>
             <div class="actions">
               <button class="primary" data-action="download">↓ Download ALI</button
               ><a
