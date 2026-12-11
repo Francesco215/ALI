@@ -1610,6 +1610,15 @@ dialog:has(.board-grid) {
   }
 }
 
+html.intro-active {
+  overflow: hidden;
+  touch-action: pinch-zoom;
+  overscroll-behavior: none;
+}
+html.intro-active #boot {
+  pointer-events: auto;
+  animation: none;
+}
 #boot {
   position: fixed;
   inset: 0;

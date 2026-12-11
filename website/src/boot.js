@@ -7,13 +7,22 @@ export async function boot(reduced) {
   const controller = new AbortController()
   function end() {
     controller.abort()
+    clearTimeout(failsafe)
+    document.documentElement.classList.remove('intro-active')
     screen.remove()
     document.body.classList.remove('starting')
     target.style.visibility = ''
   }
+  const failsafe = setTimeout(end, 6000)
   if (reduced || window.scrollY || location.hash) return end()
-  for (const event of ['pointerdown', 'keydown', 'wheel', 'scroll', 'resize', 'touchstart'])
-    window.addEventListener(event, end, { once: true, signal: controller.signal, passive: true })
+  document.documentElement.classList.add('intro-active')
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' || event.key === 'Tab') return end()
+    if ([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+  }, { capture: true, signal: controller.signal })
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const letters = Array.from(title.textContent, (ch) => {
     const node = document.createElement('span')
